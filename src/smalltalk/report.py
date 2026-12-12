@@ -102,9 +102,9 @@ def session_report(conn: sqlite3.Connection, sid: int, top: int = 10,
         from .config import Config
         from .pipeline import analyze_transcript, load_raw
 
-        raw, mode = load_raw(conn, sid)
+        raw, mode, kind = load_raw(conn, sid)
         params = json.loads(m["params_json"])
-        result = analyze_transcript(raw, mode, cfg or Config())
+        result = analyze_transcript(raw, mode, cfg or Config(), kind)
         lines += ["", f"휴지 목록 (측정: {params['pause_source']})"]
         for p in result.pauses:
             w = raw.words[p.after_word].w

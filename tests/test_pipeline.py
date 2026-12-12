@@ -108,3 +108,41 @@ def test_faster_whisper_real_audio():
     raw = FasterWhisperTranscriber(TranscribeConfig(model="tiny")).transcribe(
         sample, "learner_only", None)
     assert raw.words and raw.speech_regions
+
+
+def test_measurement_monologue_keeps_long_pauses():
+    from smalltalk.pipeline import analyze_transcript
+
+    raw = build("I went to |3.5| the park.")
+    chat = analyze_transcript(raw, "learner_only", Config(), "ai")
+    mono = analyze_transcript(raw, "learner_only", Config(), "measurement")
+    assert chat.pauses == [] and len({u.turn_idx for u in chat.utterances}) == 2
+    assert len(mono.pauses) == 1 and mono.pauses[0].mid_clause
+
+
+def test_new_recordings(tmp_path, files):
+    import time
+
+    from smalltalk.pipeline import new_recordings
+
+    audio, tj = files
+    folder = audio.parent
+    (folder / "notes.txt").write_text("x")
+    conn = connect(tmp_path / "a.db")
+    later = time.time() + 60
+    assert new_recordings(conn, folder, now=later) == [audio]
+    assert new_recordings(conn, folder) == []  # 방금 만든 파일은 쓰는 중일 수 있어 건너뜀
+    ingest(conn, audio, JsonTranscriber(tj), Config())
+    assert new_recordings(conn, folder, now=later) == []
+
+
+def test_scan_cli_dry_run(tmp_path, files, capsys, monkeypatch):
+    import time
+
+    audio, _ = files
+    old = time.time() - 60
+    os.utime(audio, (old, old))
+    monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
+    assert cli.main(["scan", str(audio.parent), "--dry-run"]) == 0
+    assert "chat.m4a" in capsys.readouterr().out
+    assert cli.main(["scan", str(tmp_path / "nope")]) == 1

@@ -28,8 +28,9 @@ class Analysis:
     pause_source: str
 
 
-def analyze_transcript(raw: RawTranscript, speaker_mode: str, cfg: Config) -> Analysis:
-    utts = segment(raw, speaker_mode, cfg.segment)
+def analyze_transcript(raw: RawTranscript, speaker_mode: str, cfg: Config,
+                       kind: str = "ai") -> Analysis:
+    utts = segment(raw, speaker_mode, cfg.segment, monologue=(kind == "measurement"))
     pauses, source = find_pauses(raw.words, turn_spans(utts), utterance_last_words(utts),
                                  raw.speech_regions, cfg.pause)
     events = detect_all(utts, pauses, raw.language_spans, cfg.detect, cfg.pause)
@@ -83,13 +84,14 @@ def ingest(conn: sqlite3.Connection, audio: Path, transcriber: Transcriber, cfg:
     return sid
 
 
-def load_raw(conn: sqlite3.Connection, sid: int) -> tuple[RawTranscript, str]:
+def load_raw(conn: sqlite3.Connection, sid: int) -> tuple[RawTranscript, str, str]:
     row = conn.execute(
-        "SELECT t.raw_json, s.speaker_mode FROM transcript t JOIN session s ON s.id = t.session_id"
+        "SELECT t.raw_json, s.speaker_mode, s.kind FROM transcript t JOIN session s ON s.id = t.session_id"
         " WHERE t.session_id = ?", (sid,)).fetchone()
     if row is None:
         raise KeyError(sid)
-    return RawTranscript.from_dict(json.loads(row["raw_json"])), row["speaker_mode"]
+    return (RawTranscript.from_dict(json.loads(row["raw_json"])), row["speaker_mode"],
+            row["kind"])
 
 
 def analyze(conn: sqlite3.Connection, sid: int, cfg: Config) -> Analysis:
@@ -98,8 +100,8 @@ def analyze(conn: sqlite3.Connection, sid: int, cfg: Config) -> Analysis:
     사용자가 이미 고른(상태가 candidate 가 아닌) 막힘이 있으면 발화를 고정하고
     겹치지 않는 새 후보만 더한다.
     """
-    raw, mode = load_raw(conn, sid)
-    result = analyze_transcript(raw, mode, cfg)
+    raw, mode, kind = load_raw(conn, sid)
+    result = analyze_transcript(raw, mode, cfg, kind)
     reviewed = conn.execute(
         "SELECT COUNT(*) FROM stuck_event WHERE session_id = ? AND status != 'candidate'",
         (sid,)).fetchone()[0]
@@ -147,3 +149,29 @@ def analyze(conn: sqlite3.Connection, sid: int, cfg: Config) -> Analysis:
              json.dumps(params, ensure_ascii=False), ANALYZER_VERSION),
         )
     return result
+
+
+AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".wma", ".flac", ".aac", ".ogg", ".opus", ".webm"}
+
+
+def default_recordings_dir() -> Path:
+    """Windows 녹음기의 저장 폴더 (변경 불가)."""
+    return Path.home() / "Documents" / "Sound recordings"
+
+
+def new_recordings(conn: sqlite3.Connection, folder: Path, min_age_s: float = 10.0,
+                   now: float | None = None) -> list[Path]:
+    """아직 저장하지 않은 녹음 파일. 쓰는 중일 수 있는 아주 최근 파일은 건너뛴다."""
+    import time
+
+    now = time.time() if now is None else now
+    known = {r[0] for r in conn.execute("SELECT audio_sha256 FROM session")}
+    out = []
+    for p in sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime):
+        if not p.is_file() or p.suffix.lower() not in AUDIO_EXTS:
+            continue
+        if now - p.stat().st_mtime < min_age_s:
+            continue
+        if sha256(p) not in known:
+            out.append(p)
+    return out

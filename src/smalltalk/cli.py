@@ -38,6 +38,14 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--note")
     i.add_argument("--force", action="store_true", help="같은 오디오를 다시 저장")
 
+    sc = sub.add_parser("scan", help="녹음 폴더에서 새 녹음을 모두 분석해 저장")
+    sc.add_argument("folder", nargs="?", type=Path,
+                    help="녹음 폴더 (기본: 문서\\Sound recordings)")
+    sc.add_argument("--kind", choices=["ai", "human", "measurement"], default="ai")
+    sc.add_argument("--partner", default="Claude")
+    sc.add_argument("--model", help="faster-whisper 모델 (기본: small)")
+    sc.add_argument("--dry-run", action="store_true", help="분석할 파일 목록만 보기")
+
     a = sub.add_parser("analyze", help="저장된 전사로 다시 분석")
     g = a.add_mutually_exclusive_group(required=True)
     g.add_argument("session", nargs="?", type=int)
@@ -93,6 +101,29 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 1
         print(report.session_report(conn, sid))
+        return 0
+
+    if args.cmd == "scan":
+        folder = args.folder or pipeline.default_recordings_dir()
+        if not folder.is_dir():
+            print(f"녹음 폴더가 없습니다: {folder}", file=sys.stderr)
+            return 1
+        files = pipeline.new_recordings(conn, folder)
+        if not files:
+            print(f"새 녹음이 없습니다 ({folder}).")
+            return 0
+        print(f"새 녹음 {len(files)}개: " + ", ".join(p.name for p in files))
+        if args.dry_run:
+            return 0
+        if args.model:
+            cfg.transcribe.model = args.model
+        from .transcribe.faster_whisper_backend import FasterWhisperTranscriber
+        transcriber = FasterWhisperTranscriber(cfg.transcribe)
+        for p in files:
+            print(f"\n전사 중: {p.name}", file=sys.stderr)
+            sid = pipeline.ingest(conn, p, transcriber, cfg, kind=args.kind,
+                                  partner=args.partner)
+            print(report.session_report(conn, sid))
         return 0
 
     if args.cmd == "analyze":
