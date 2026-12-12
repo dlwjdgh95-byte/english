@@ -67,12 +67,23 @@ class MetricsConfig:
 
 
 @dataclass
+class CardsConfig:
+    max_selected_per_day: int = 5
+    max_new_per_day: int = 5
+    max_chunks_per_item: int = 2
+    chunk_max_words: int = 8
+    export_days: int = 14
+    export_max: int = 15
+
+
+@dataclass
 class Config:
     transcribe: TranscribeConfig = field(default_factory=TranscribeConfig)
     segment: SegmentConfig = field(default_factory=SegmentConfig)
     pause: PauseConfig = field(default_factory=PauseConfig)
     detect: DetectConfig = field(default_factory=DetectConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
+    cards: CardsConfig = field(default_factory=CardsConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

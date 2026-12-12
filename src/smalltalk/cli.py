@@ -59,6 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sessions", help="세션 목록")
     sub.add_parser("config", help="현재 설정과 경로")
+
+    from .cards_cli import add_parsers
+    add_parsers(sub)
     return p
 
 
@@ -150,6 +153,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"세션 #{args.session} 이 없습니다.", file=sys.stderr)
             return 1
         return 0
+
+    if args.cmd in ("status", "stuck", "apply", "card", "chunks"):
+        from .cards_cli import run
+        return run(args, conn, cfg)
 
     if args.cmd == "sessions":
         print(report.sessions_table(conn))

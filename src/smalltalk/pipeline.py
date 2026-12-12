@@ -104,6 +104,8 @@ def analyze(conn: sqlite3.Connection, sid: int, cfg: Config) -> Analysis:
     result = analyze_transcript(raw, mode, cfg, kind)
     reviewed = conn.execute(
         "SELECT COUNT(*) FROM stuck_event WHERE session_id = ? AND status != 'candidate'",
+        (sid,)).fetchone()[0] or conn.execute(
+        "SELECT COUNT(*) FROM stuck_item WHERE session_id = ? AND status != 'dropped'",
         (sid,)).fetchone()[0]
     with conn:
         conn.execute("DELETE FROM stuck_event WHERE session_id = ? AND status = 'candidate'", (sid,))

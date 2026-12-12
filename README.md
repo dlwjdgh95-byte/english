@@ -3,7 +3,7 @@
 AI와 나눈 영어 잡담 녹음을 전사하고, 막힌 곳 후보를 표시하고, 유창성 지표를 세션마다 저장합니다.
 설계 근거는 프로젝트 보고서 「성인 영어 잡담 유창성: 근거 기반 학습 루틴과 프로그램 설계 방향」 5장(지표)과 6장(설계)입니다.
 
-지금은 **MVP 1단계**입니다. 막힌 문장 교정, 덩어리 카드, 간격 복습, 재사용 감지, 대시보드는 다음 단계에서 붙입니다.
+지금은 **MVP 1~2단계**(녹음 분석, 막힌 문장 교정과 덩어리 카드)입니다. 간격 복습, 재사용 감지, 주간 보고서는 다음 단계에서 붙입니다.
 
 ## 설치 (Windows, Python 3.11 이상)
 
@@ -54,6 +54,41 @@ smalltalk config                                    # 현재 설정과 데이터
 `[1.4s]` 절 중간 긴 휴지, `{rep}` 반복, `{fix}` 자기수정 후보, `{ko}` 한국어 전환, `{help}` 도움 요청.
 
 데이터는 `%USERPROFILE%\.smalltalk\smalltalk.db`(SQLite)에 쌓입니다. `SMALLTALK_HOME` 환경 변수로 위치를 바꿀 수 있습니다.
+
+## 2단계: 막힌 문장 → 교정 → 덩어리 카드
+
+교정문, 덩어리, 단서는 대화 속 Claude가 만들고, 도구는 저장과 검증만 합니다(유료 API 없음). 사람이 확인하는 곳은 두 군데입니다: **막힌 문장 고르기**와 **카드 승인**.
+
+```powershell
+smalltalk status                              # 오늘 할 일: 고르지 않은 세션, 진행 중 문장, 카드 초안
+smalltalk stuck list                          # 최근 잡담의 막힘 후보 (번호 [12] 로 표시)
+smalltalk stuck select --session 7 12 31 4    # 사람 확인 1: 3~5개 고르기 (하루 5개까지)
+smalltalk stuck show                          # 고른 문장 작업 목록
+smalltalk apply 교정.json                     # Claude 가 만든 교정·덩어리·단서 저장 (--clipboard 가능)
+smalltalk card list                           # 카드 초안
+smalltalk card approve 21 22                  # 사람 확인 2: 승인 (하루 5장까지)
+smalltalk chunks export                       # 최근 승인한 덩어리를 잡담 상대 기억용 블록으로 출력
+```
+
+- **prompt 먼저**: 다시 말하기 기록(`retry.text` 또는 `retry.gave_up`)이 없는 문장에는 교정문을 저장할 수 없습니다.
+- 덩어리 슬롯은 `___` 로 씁니다(`I've been meaning to ___`, `I ended up ___ing`). 예문이 덩어리 형태와 맞아야 하고, 단서는 한국어 상황으로 쓰며 덩어리 단어가 들어가면 안 됩니다.
+- `apply` 는 문서 전체를 한 번에 저장하고, 오류가 하나라도 있으면 아무것도 저장하지 않습니다. 같은 문서를 다시 넣어도 결과가 같습니다.
+- 한글이 든 값은 명령 인자가 아니라 JSON 파일이나 클립보드로 넣습니다(PowerShell 에서 한글이 깨지는 문제 방지).
+
+`apply` 문서 예:
+
+```json
+{"version": 1, "items": [{
+  "item": 14,
+  "intended_meaning_ko": "어제 공원에 산책하러 갔다",
+  "retry": {"text": "I went to the park for walking"},
+  "corrected_text": "I went for a walk in the park yesterday.",
+  "chunks": [{"text": "went for a walk", "kind": "other",
+              "example": "I went for a walk in the park yesterday.",
+              "cue_ko": "어제 공원에서 산책했다고 말할 때"}]}]}
+```
+
+녹음이 없는 대화의 문장은 `"new": {"source": "chat", "original_text": "..."}` 로 넣습니다.
 
 ## 지표 (보고서 5장)
 

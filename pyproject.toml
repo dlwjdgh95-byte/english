@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "smalltalk"
-version = "0.1.0"
+version = "0.2.0"
 description = "영어 잡담 녹음을 전사하고 막힘 후보와 유창성 지표를 기록하는 개인용 도구"
 readme = "README.md"
 requires-python = ">=3.11"
