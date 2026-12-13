@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import cards
@@ -14,6 +14,8 @@ from .config import Config
 REPORT_STEPS = ('진행 순서: 뜻 확인 → "다시 말해 보세요" → 그다음에 자연스러운 표현 → 덩어리와 카드 초안\n'
                 "(다시 말하기 기록이 없는 항목에는 교정문을 저장할 수 없습니다)")
 SOURCE_LABEL = {"audio": "녹음", "chat": "채팅", "manual": "직접"}
+DATE_HELP = ("이 명령의 '오늘' YYYY-MM-DD (기본: 오늘). 아침에 말로 승인한 카드를 나중에 넣을 때."
+             " 승인일·고른 날짜와 하루 상한을 이 날짜로 계산합니다")
 
 
 def add_parsers(sub) -> None:
@@ -44,6 +46,7 @@ def add_parsers(sub) -> None:
     src.add_argument("file", nargs="?", help="JSON 파일 경로, - 는 표준 입력")
     src.add_argument("--clipboard", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--date", help=DATE_HELP)
 
     cd = sub.add_parser("card", help="카드").add_subparsers(dest="card_cmd", required=True)
     cl = cd.add_parser("list")
@@ -52,6 +55,7 @@ def add_parsers(sub) -> None:
     cl.add_argument("--json", action="store_true")
     ca = cd.add_parser("approve")
     ca.add_argument("card", type=int, nargs="+")
+    ca.add_argument("--date", help=DATE_HELP)
     cx = cd.add_parser("discard")
     cx.add_argument("card", type=int, nargs="+")
     ce = cd.add_parser("edit")
@@ -97,6 +101,19 @@ def _print_cards(rows, today_left: int) -> None:
             print(f"  일정: 졸업, 누적 실패 {r['lapses']}회")
         elif r["step"] is not None:
             print(f"  일정: {r['step']}단계, 다음 복습 {r['due_on']}, 누적 실패 {r['lapses']}회")
+
+
+def command_day(s: str | None, today: date) -> date:
+    """--date 값: 명령을 그 날짜에 한 것으로 본다. 미래 날짜는 거부."""
+    if not s:
+        return today
+    try:
+        d = date.fromisoformat(s)
+    except ValueError:
+        raise cards.CardError(f"날짜 형식이 아닙니다: {s} (YYYY-MM-DD)") from None
+    if d > today:
+        raise cards.CardError(f"미래 날짜입니다: {s} (오늘 {today.isoformat()})")
+    return d
 
 
 def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) -> int:
@@ -181,6 +198,7 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                 return 0
 
         if args.cmd == "apply":
+            day = command_day(args.date, today)
             if args.clipboard:
                 from .clipboard import read_clipboard
                 raw = read_clipboard()
@@ -193,7 +211,7 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             except json.JSONDecodeError as e:
                 print(f"JSON 을 읽을 수 없습니다: {e}", file=sys.stderr)
                 return 2
-            res = cards.apply_doc(conn, doc, today, cc, args.dry_run)
+            res = cards.apply_doc(conn, doc, day, cc, args.dry_run)
             if not res.ok:
                 print(f"적용하지 않았습니다 (오류 {len(res.errors)}개).")
                 for e in res.errors:
@@ -203,9 +221,11 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             for line in res.lines:
                 print(f"  {line}")
             if res.draft_ids and not args.dry_run:
-                left = cards.remaining_new_cards(conn, today, cc, cfg.review)
-                print(f"승인: smalltalk card approve {' '.join(map(str, res.draft_ids))}"
-                      f"   (오늘 승인 가능 {left}장)")
+                left = cards.remaining_new_cards(conn, day, cc, cfg.review)
+                when = "오늘" if day == today else day.isoformat()
+                opt = "" if day == today else f" --date {day.isoformat()}"
+                print(f"승인: smalltalk card approve {' '.join(map(str, res.draft_ids))}{opt}"
+                      f"   ({when} 승인 가능 {left}장)")
             return 0
 
         if args.cmd == "card":
@@ -217,13 +237,19 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                     _print_cards(rows, cards.remaining_new_cards(conn, today, cc, cfg.review))
                 return 0
             if args.card_cmd == "approve":
-                ok, notes = cards.approve_cards(conn, args.card, today, cc, cfg.review)
+                day = command_day(args.date, today)
+                ok, notes = cards.approve_cards(conn, args.card, day, cc, cfg.review)
                 for n in notes:
                     print(n)
                 if ok:
+                    when = "오늘" if day == today else day.isoformat()
                     print("승인했습니다: " + ", ".join(f"카드 #{i}" for i in ok)
-                          + f"  (오늘 {cards.approved_today(conn, today)}/{cc.max_new_per_day})")
-                    print("첫 복습은 내일입니다. 기억에 옮길 목록: smalltalk chunks export,"
+                          + f"  ({when} {cards.approved_today(conn, day)}/{cc.max_new_per_day})")
+                    first = day + timedelta(days=1)
+                    print(f"첫 복습은 {first.isoformat()[5:]}"
+                          + (" (내일)" if first == today + timedelta(days=1)
+                             else " (오늘)" if first == today else "")
+                          + "입니다. 계획 다시 내보내기: smalltalk plan export --full,"
                           " smalltalk plan export")
                 return 0
             if args.card_cmd == "discard":
