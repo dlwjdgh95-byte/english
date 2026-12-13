@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>대화 상대 얼굴</title>
+<style>
+:root{color-scheme:dark;--bg:#0c0f10;--ink:#eef3f2;--mute:#9aa8a6;--acc:#ffd23f;--bad:#ff7a6b;--ok:#6be0a8}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI","Malgun Gothic",system-ui,sans-serif}
+body{display:grid;grid-template-rows:minmax(0,1fr) auto}
+.stage{position:relative;display:grid;place-items:center;overflow:hidden;background:#000}
+video{width:100%;height:100%;object-fit:contain;background:#000}
+.over{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:#000c}
+.over[hidden]{display:none}
+.over h1{font-size:28px;margin:0 0 8px}
+.over p{color:var(--mute);margin:0 0 18px;max-width:46ch}
+.badge{position:absolute;left:12px;top:10px;padding:4px 10px;border-radius:10px;background:#000a;font-size:13px}
+.badge.live{color:var(--ok)}.badge.wait{color:var(--acc)}.badge.err{color:var(--bad)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;background:#141a1b;border-top:1px solid #243031}
+button,select,input{font:inherit;color:var(--ink);background:#1d2526;border:1px solid #2f3d3f;border-radius:10px;min-height:40px;padding:0 12px}
+button.main{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label{display:flex;gap:6px;align-items:center;color:var(--mute);font-size:14px}
+input[type=number]{width:72px}
+.meter{width:90px;height:8px;background:#2a3436;border-radius:6px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:var(--ok)}
+#msg{flex:1 1 220px;color:var(--mute);font-size:13px;min-width:0}
+#msg.err{color:var(--bad)}
+input[type=range]{min-height:0;padding:0;width:140px;accent-color:var(--acc)}
+#syncNote{flex-basis:100%;color:var(--acc);font-size:13px}
+#syncNote[hidden]{display:none}
+</style>
+</head>
+<body>
+<div class="stage">
+<video id="vid" autoplay playsinline></video>
+<audio id="aud" autoplay muted></audio>
+<span class="badge" id="badge">준비 전</span>
+<div class="over" id="over">
+<div>
+<h1>대화 상대 얼굴</h1>
+<p>Claude가 말하면 얼굴이 연결돼서 같이 말해요. 60초 동안 조용하면 요금을 아끼려고 저절로 쉬었다가, 다시 말하면 몇 초 뒤 돌아와요.</p>
+<button class="main" id="go">시작</button>
+</div>
+</div>
+</div>
+<div class="bar">
+<label>얼굴 <select id="face"></select></label>
+<label>입력 <select id="dev"><option value="">(시작하면 목록이 떠요)</option></select></label>
+<span class="meter" title="들어오는 Claude 목소리 크기"><i id="lvl"></i></span>
+<label title="Claude 목소리를 조금 늦게 틀어서 얼굴 입과 맞춰요"><input type="checkbox" id="sync"> 입과 소리 맞추기</label>
+<label title="소리를 얼마나 늦출지 (밀리초)">늦추기 <input type="range" id="delay" min="0" max="1500" step="10"> <span id="delayV"></span></label>
+<label title="얼굴 소리와 비교해서 늦출 시간을 저절로 맞춰요"><input type="checkbox" id="auto"> 자동</label>
+<label>월 상한 <input type="number" id="cap" min="1" max="1000" step="1">분</label>
+<span id="use">이번 달 사용: 확인 중</span>
+<button id="stop">끄기</button>
+<span id="msg"></span>
+<span id="syncNote" hidden>이 모드에서는 이 창이 열려 있어야 Claude 소리가 들려요. 창을 닫으면 몇 초 안에 원래대로 돌아와요.</span>
+</div>
+
+<script type="module">
+const FACES = [
+ ["Anna","14c60d62-6ebf-424d-b626-1f4f91c33b04"],["Sara","f735e62c-dce7-4c0b-8e85-1c7e21774c45"],
+ ["Claire","5a83913c-411b-4afd-8432-b7d685e2aee6"],["Kate","c060fe44-9b14-43e8-b92c-83a0e230db11"],
+ ["Elena","80459b57-2d66-4ca7-8682-59e1c649bc53"],["Sophie","99126e69-c224-404c-9aed-80805c1c9a94"],
+ ["Mei","084479bf-de7c-4df0-8d9c-5484193ecd27"],["Lina","8b1a04c8-b548-452f-bf7f-04907ea9720f"],
+ ["Zahra","a6d08e06-038a-4b32-84ae-b02e0f0f1140"],["Tina","66d1f5af-9b9b-49e2-a97f-6f5f3d59a2d5"],
+ ["Lukas","a36d66df-a23d-4569-996b-d0e990019857"],["Daniel","03ce3ee8-db97-4150-a333-8f643d48fee9"],
+ ["Mateo","99767950-9d68-4783-a305-9118006d3363"],["Jordan","3dcb9c78-8822-4e6e-913f-b629c602524a"],
+ ["Victor","3bad681f-1b4a-4507-bc54-fbc675c191b7"]
+];
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IDLE_MS=60000, VOICE_MS=300, VOICE_RMS=0.012, MAX_FAILS=3;
+const $=id=>document.getElementById(id);
+const ls={get(k,d){try{const v=localStorage.getItem("sf:"+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem("sf:"+k,JSON.stringify(v))}catch{}}};
+
+let SimliClient=null, client=null, track=null, stream=null, ac=null, an=null, buf=null, srcNode=null;
+// 입과 소리 맞추기: 원본 → 지연 → 게인 → 스피커
+let dly=null, gain=null, syncOn=false, syncBusy=false, syncErr=false, curDelay=0;
+let anS=null, bufS=null, simliStream=null, simliSrc=null;      // 얼굴 쪽 소리 (자동 맞춤 측정용, 재생 안 함)
+let rawQuietSince=0, rawOnset=0, sQuietSince=0, samples=[];
+let state="off", fails=0, lastVoice=0, voiceSince=0, usedSec=0, connecting=false;
+
+function msg(t,err){$("msg").textContent=t||"";$("msg").className=err?"err":""}
+function badge(t,c){$("badge").textContent=t;$("badge").className="badge "+(c||"")}
+
+// ---------- UI setup ----------
+const custom=ls.get("customFace","");
+$("face").innerHTML=FACES.map(([n,id])=>`<option value="${id}">${n}</option>`).join("")+`<option value="custom">직접 입력…</option>`;
+$("face").value=ls.get("face",FACES[0][1]);
+if(!$("face").value) $("face").value=FACES[0][1];
+$("face").onchange=async()=>{
+ let v=$("face").value;
+ if(v==="custom"){
+  const inp=document.createElement("input");inp.placeholder="faceId (UUID)";inp.value=custom;inp.size=38;
+  $("face").after(inp);inp.focus();
+  inp.onchange=()=>{if(UUID.test(inp.value.trim())){ls.set("customFace",inp.value.trim());ls.set("face",inp.value.trim());msg("직접 입력한 얼굴로 바꿨어요.");restart()}else msg("faceId 형식이 아니에요.",true)};
+  return;
+ }
+ ls.set("face",v); restart();
+};
+$("cap").value=ls.get("cap",45);
+$("cap").onchange=()=>{ls.set("cap",Math.max(1,+$("cap").value||45));checkCap()};
+$("sync").checked=ls.get("sync",false);
+$("sync").onchange=()=>{ls.set("sync",$("sync").checked);syncErr=false;applySync()};
+$("auto").checked=ls.get("auto",true);
+$("auto").onchange=()=>{ls.set("auto",$("auto").checked);samples=[]};
+function wantDelay(){return Math.max(0,Math.min(1500,+ls.get("delay",600)||0))}
+function showDelay(){$("delay").value=wantDelay();$("delayV").textContent=(wantDelay()/1000).toFixed(2)+"초"}
+showDelay();
+$("delay").oninput=()=>{ls.set("delay",+$("delay").value);showDelay()};
+$("delay").onchange=()=>{if($("auto").checked){$("auto").checked=false;ls.set("auto",false);msg("손으로 맞춘 값을 쓰려고 자동 맞춤을 껐어요.")}};
+$("stop").onclick=()=>{goOff("꺼졌어요. 다시 쓰려면 시작을 누르세요.")};
+$("go").onclick=start;
+$("dev").onchange=async()=>{ls.set("dev",$("dev").value);await openDevice($("dev").value)};
+addEventListener("beforeunload",()=>{
+ try{if(gain)gain.gain.value=0}catch{}
+ if(syncOn){try{navigator.sendBeacon("/listen",JSON.stringify({on:true}))}catch{}}
+ try{client&&client.stop()}catch{}
+});
+
+function faceId(){const v=ls.get("face",FACES[0][1]);return UUID.test(v)?v:FACES[0][1]}
+
+// ---------- usage ----------
+async function refreshUsage(){
+ try{const r=await fetch("/usage");const j=await r.json();
+  if(r.ok){usedSec=j.seconds||0;$("use").textContent=`이번 달 사용: ${Math.round(usedSec/60)}분 / 상한 ${ls.get("cap",45)}분`}
+  else $("use").textContent="이번 달 사용: 확인 못 함";
+ }catch{$("use").textContent="이번 달 사용: 확인 못 함"}
+}
+function overCap(){return usedSec/60>=ls.get("cap",45)}
+function checkCap(){refreshUsage()}
+
+// ---------- audio input ----------
+async function listDevices(){
+ const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput"&&d.deviceId!=="default"&&d.deviceId!=="communications");
+ const saved=ls.get("dev","");
+ const cable=all.find(d=>/CABLE Output/i.test(d.label));
+ $("dev").innerHTML=all.map(d=>`<option value="${d.deviceId}">${(d.label||"알 수 없는 장치").replace(/[<>&"]/g,"")}</option>`).join("");
+ const pick=all.find(d=>d.deviceId===saved)||cable||all[0];
+ if(pick) $("dev").value=pick.deviceId;
+ if(!cable) msg("CABLE Output 장치를 못 찾았어요. 가상 케이블이 설치돼 있는지 확인해 주세요.",true);
+ return pick?pick.deviceId:"";
+}
+function buildOut(){
+ dly=ac.createDelay(3); gain=ac.createGain(); gain.gain.value=0;
+ curDelay=wantDelay(); dly.delayTime.value=curDelay/1000;
+ dly.connect(gain).connect(ac.destination);
+ simliStream=null; simliSrc=null; anS=null;
+}
+async function openDevice(id){
+ if(stream) stream.getTracks().forEach(t=>t.stop());
+ if(srcNode){try{srcNode.disconnect()}catch{}}
+ stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+ track=stream.getAudioTracks()[0];
+ track.onended=()=>{msg("입력 장치가 끊겼어요. 다시 연결하는 중이에요.");setTimeout(reacquire,1000)};
+ if(!ac){ac=new AudioContext({latencyHint:"interactive"});buildOut()}
+ an=ac.createAnalyser(); an.fftSize=1024; buf=new Float32Array(an.fftSize);
+ srcNode=ac.createMediaStreamSource(stream);
+ srcNode.connect(an); srcNode.connect(dly);
+ if(state==="live"&&client){ // 세션 중 장치가 바뀌면 새 세션으로
+  restart();
+ }
+}
+async function reacquire(){try{const id=await listDevices();await openDevice(id)}catch(e){msg("입력 장치를 다시 열지 못했어요: "+e,true)}}
+navigator.mediaDevices.addEventListener("devicechange",()=>{if(state!=="off")setTimeout(async()=>{
+ const cur=$("dev").value;await listDevices();
+ if(syncOn){await rebuildAudio();return}          // 스피커↔TV 바뀌면 새 기본 출력으로 다시 연결
+ if(!track||track.readyState==="ended"||$("dev").value!==cur)reacquire()},800)});
+async function rebuildAudio(){
+ const g=syncOn; if(gain)gain.gain.value=0;
+ const old=ac; ac=null; srcNode=null;
+ try{await old.close()}catch{}
+ try{await openDevice($("dev").value); if(ac.state==="suspended")await ac.resume(); if(g)gain.gain.setTargetAtTime(1,ac.currentTime,0.02)}
+ catch(e){msg("소리 장치를 다시 열지 못했어요: "+e,true)}
+}
+
+// ---------- 입과 소리 맞추기 ----------
+async function postListen(on){
+ try{const r=await fetch("/listen",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({on})});
+  const j=await r.json().catch(()=>({}));return {ok:r.ok,j}}
+ catch(e){return {ok:false,j:{error:"network"}}}
+}
+async function applySync(){
+ if(syncBusy) return;
+ const want=$("sync").checked&&state!=="off"&&!!ac&&!!gain&&!syncErr;
+ $("syncNote").hidden=!want;
+ if(want===syncOn) return;
+ syncBusy=true;
+ try{
+  if(want){
+   const {ok,j}=await postListen(false);              // 먼저 '이 장치로 듣기'를 끄고
+   if(!ok){
+    syncErr=true; $("syncNote").hidden=true;
+    msg(j.error==="no_svcl"?"입과 소리 맞추기를 쓰려면 simli-face 폴더에 svcl.exe가 있어야 해요. 지금은 원래대로 들려요."
+       :"'이 장치로 듣기'를 끄지 못해서 원래대로 들려요 ("+(j.error||"오류")+").",true);
+    await postListen(true); return;
+   }
+   if(ac.state==="suspended") await ac.resume();
+   gain.gain.setTargetAtTime(1,ac.currentTime,0.02);   // 그다음 늦춘 소리를 켬
+   syncOn=true;
+   msg("입과 소리 맞추기 켜짐: Claude 소리를 "+(curDelay/1000).toFixed(2)+"초 늦게 틀어요.");
+  }else{
+   gain.gain.setTargetAtTime(0,ac.currentTime,0.02);   // 늦춘 소리를 끄고
+   syncOn=false;
+   await postListen(true);                            // 원래 듣기를 켬
+  }
+ }finally{syncBusy=false}
+}
+async function heartbeat(){                            // 창이 열려 있는 동안 늘 보냄 (끊기면 서버가 꺼짐)
+ try{const r=await fetch("/heartbeat",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  const j=await r.json();
+  if(syncOn&&!j.listen_off){                           // 서버가 원래대로 돌려놨으면 다시 맞춤
+   gain.gain.value=0; syncOn=false; applySync();
+  }
+ }catch{}
+}
+function rmsOf(a,b){a.getFloatTimeDomainData(b);let s=0;for(const v of b)s+=v*v;return Math.sqrt(s/b.length)}
+function median(a){const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]}
+function tapSimli(){                                    // 얼굴 쪽 소리를 분석기에만 연결
+ const so=$("aud").srcObject;
+ if(!ac||so===simliStream) return;
+ simliStream=so; if(simliSrc){try{simliSrc.disconnect()}catch{}} simliSrc=null; anS=null;
+ if(so instanceof MediaStream&&so.getAudioTracks().length){
+  try{simliSrc=ac.createMediaStreamSource(so);anS=ac.createAnalyser();anS.fftSize=512;bufS=new Float32Array(anS.fftSize);simliSrc.connect(anS)}catch{}
+ }
+}
+function measure(v,now){                                // 말 시작 시점 비교 → 늦출 시간
+ if(!$("auto").checked||state!=="live") return;
+ if(v<=VOICE_RMS){if(!rawQuietSince)rawQuietSince=now}
+ else{if(rawQuietSince&&now-rawQuietSince>400)rawOnset=now;rawQuietSince=0}
+ tapSimli(); if(!anS) return;
+ const s=rmsOf(anS,bufS);
+ if(s<=0.01){if(!sQuietSince)sQuietSince=now;return}
+ if(sQuietSince&&now-sQuietSince>300&&rawOnset){
+  const d=now-rawOnset;
+  if(d>50&&d<2000){samples.push(d);if(samples.length>5)samples.shift();
+   if(samples.length>=3){const m=Math.round(median(samples)/10)*10;if(Math.abs(m-wantDelay())>=20){ls.set("delay",m);showDelay()}}}
+  rawOnset=0;
+ }
+ sQuietSince=0;
+}
+function maybeApplyDelay(now){                          // 늦출 시간은 조용할 때만 바꿈 (말 중간에 바꾸면 소리가 휨)
+ if(!dly) return;
+ const want=wantDelay();
+ if(want===curDelay) return;
+ if(now-lastVoice>curDelay+200){dly.delayTime.setValueAtTime(want/1000,ac.currentTime);curDelay=want}
+}
+
+function rms(){if(!an)return 0;an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;return Math.sqrt(s/buf.length)}
+
+// ---------- session ----------
+async function loadSDK(){
+ if(SimliClient) return;
+ try{({SimliClient}=await import("https://cdn.jsdelivr.net/npm/simli-client@3.2.0/+esm"))}
+ catch{({SimliClient}=await import("https://esm.sh/simli-client@3.2.0"))}
+}
+async function connect(){
+ if(connecting||client) return;
+ if(overCap()){badge("이번 달 상한 도달","err");msg("월 상한에 닿아서 연결하지 않아요. 상한을 올리면 다시 연결돼요.",true);return}
+ connecting=true; badge("연결 중…","wait"); msg("");
+ try{
+  const r=await fetch("/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({faceId:faceId()})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){
+   if(j.error==="no_key") throw new Error("API 키가 없어요. simli-face 폴더의 simli_key.txt에 키를 넣어 주세요.");
+   if((j.status||r.status)===401) throw new Error("API 키가 맞지 않아요. simli_key.txt의 키를 다시 확인해 주세요.");
+   if((j.status||r.status)===402||(j.status||r.status)===429) throw new Error("Simli 사용 한도나 요금 문제로 연결이 거절됐어요 ("+(j.status||r.status)+").");
+   throw new Error("토큰 발급 실패 ("+(j.status||r.status)+")");
+  }
+  const c=new SimliClient(j.session_token,$("vid"),$("aud"),null,2,"livekit");
+  c.on("error",d=>{msg("Simli 오류: "+String(d).slice(0,160),true)});
+  c.on("stop",()=>{if(client===c){client=null;if(state==="live"){state="wait";badge("쉬는 중 (말하면 다시 연결)","wait")}}});
+  client=c;
+  await c.start();
+  c.listenToMediastreamTrack(track);
+  $("aud").muted=true;
+  state="live"; fails=0; lastVoice=performance.now();
+  badge("연결됨","live");
+ }catch(e){
+  try{client&&client.stop()}catch{} client=null; fails++;
+  badge("연결 실패","err"); msg(String(e.message||e).slice(0,200),true);
+  if(fails>=MAX_FAILS){state="paused";badge("멈춤 (연속 실패)","err");msg("세 번 연속 연결에 실패해서 멈췄어요. 원인을 확인한 뒤 시작을 다시 눌러 주세요.",true);$("over").hidden=false}
+  else state="wait";
+ }finally{connecting=false}
+}
+async function disconnect(reason){
+ const c=client; client=null;
+ if(c){try{await c.stop()}catch{}}
+ $("vid").srcObject=null;
+ if(state!=="off"&&state!=="paused"){state="wait";badge(reason||"쉬는 중 (말하면 다시 연결)","wait")}
+ refreshUsage();
+}
+async function restart(){if(state==="off"||state==="paused")return;await disconnect("얼굴 바꾸는 중");connect()}
+async function goOff(t){state="off";await applySync();await disconnect();badge("꺼짐");msg(t||"");$("over").hidden=false}
+
+function loop(){
+ if(state==="off") return;
+ const v=rms(), now=performance.now();
+ $("lvl").style.width=Math.min(100,v*600)+"%";
+ if(v>VOICE_RMS){ lastVoice=now; if(!voiceSince) voiceSince=now; } else if(now-lastVoice>250) voiceSince=0;
+ measure(v,now); maybeApplyDelay(now);
+ if(state==="paused") return;
+ if(state==="wait"&&!client&&!connecting&&voiceSince&&now-voiceSince>=VOICE_MS) connect();
+ if(state==="live"&&client&&now-lastVoice>IDLE_MS) disconnect();
+}
+
+async function start(){
+ msg("");
+ try{
+  const s=await fetch("/status").then(r=>r.json()).catch(()=>({key:false}));
+  if(!s.key){msg("API 키가 없어요. simli-face 폴더의 simli_key.txt에 키를 한 줄로 넣고 다시 시작해 주세요.",true);return}
+  await loadSDK();
+  const tmp=await navigator.mediaDevices.getUserMedia({audio:true}); tmp.getTracks().forEach(t=>t.stop());
+  const id=await listDevices(); await openDevice(id);
+  if(ac.state==="suspended") await ac.resume();
+  await refreshUsage();
+  fails=0; state="wait"; $("over").hidden=true;
+  badge("기다리는 중 (Claude가 말하면 연결)","wait");
+  syncErr=false; await applySync();
+ }catch(e){msg("시작하지 못했어요: "+String(e.message||e).slice(0,200),true)}
+}
+refreshUsage(); setInterval(loop,20); heartbeat(); setInterval(heartbeat,2000);   // 창을 내려도 돌도록 rAF 대신 타이머
+</script>
+</body>
+</html>

@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>입모양 따라 말하기</title>
+<meta name="claude:search" content="An English shadowing practice tool: an illustrated face speaks each sentence and moves its mouth and expression in sync, so the learner can copy lip shapes and facial expression. Sentences come with Korean meaning, stress, and pronunciation tips, plus a listen-then-repeat loop and slow-motion per word. Like a lip-sync pronunciation coach or mouth-shape mirror.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=Noto+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1416);--ink:light-dark(#14201f,#e9f1ef);--mute:light-dark(#55625f,#9fb0ac);--card:light-dark(#f2f6f5,#172124);--line:light-dark(#d9e2e0,#28363a);--stage:#0f3d3e;--stage2:#0b2f30;--acc:#ffd23f;--hot:#ff6b5b;--skin:#f4c7a1;--skin2:#e7ad85;--hair:#2b2220}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR","Outfit",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;cursor:pointer;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 16px}
+button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+header{background:var(--stage);color:#fff;padding:14px 16px 0}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font:700 clamp(26px,4vw,40px)/1.05 "Outfit","Noto Sans KR",sans-serif;margin:0 0 4px}
+.sub{color:#bfe0dc;margin:0 0 12px;font-size:15px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{background:transparent;color:#cfe8e5;border:0;border-radius:12px 12px 0 0;padding:0 18px}
+.tabs button[aria-selected=true]{background:var(--stage2);color:var(--acc);font-weight:700}
+.stage{background:var(--stage2);color:#fff;padding:16px}
+.stagein{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:center}
+@media(max-width:760px){.stagein{grid-template-columns:minmax(0,1fr)}#face{max-height:36vh}}
+.faces{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.faces.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#face{width:100%;max-height:52vh;display:block}
+.cam{position:relative;background:#06201f;border-radius:18px;overflow:hidden;aspect-ratio:1/1.08;display:none}
+.cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.cam span{position:absolute;left:10px;top:8px;font-size:13px;background:#0008;padding:2px 8px;border-radius:8px}
+.vis{display:flex;gap:12px;align-items:center;background:#ffffff12;border-radius:14px;padding:10px 14px;margin-top:10px}
+.vis b{font:700 22px "Outfit",sans-serif;color:var(--acc);min-width:64px}
+.vis small{display:block;color:#bfe0dc;font-size:13px}
+.side .en{font:600 clamp(22px,3vw,30px)/1.35 "Outfit",sans-serif;margin:0 0 10px}
+.en .wd{cursor:pointer;border-radius:6px;padding:0 2px;transition:background .1s}
+.en .wd:hover{background:#ffffff1f}
+.en .wd.on{background:var(--acc);color:#14201f}
+.en .wd.st{font-weight:800;text-decoration:underline 3px var(--hot);text-underline-offset:5px}
+.en .wd.on.st{text-decoration-color:#14201f}
+.hs{color:#7fe0d0}.on .hs{color:#0f3d3e}
+.ko{color:#d6ece9;margin:0 0 8px}
+.pt{color:#ffe28a;font-size:15px;margin:0 0 6px}
+.tip{color:#bfe0dc;font-size:15px;margin:0}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.ctrl button{background:#ffffff14;color:#fff;border-color:#ffffff30}
+.ctrl button.main{background:var(--acc);color:#14201f;border-color:var(--acc);font-weight:700}
+.ctrl button[aria-pressed=true]{background:#fff;color:#14201f}
+.seg{display:inline-flex;border:1px solid #ffffff30;border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent;color:#fff;padding:0 12px}
+.seg button[aria-pressed=true]{background:#fff;color:#14201f}
+.bar{height:8px;background:#ffffff1c;border-radius:8px;margin-top:12px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.bar.me i{background:var(--hot)}
+#phase{font-weight:700;margin-top:8px;min-height:1.5em;color:var(--acc)}
+#note{font-size:14px;color:#ffd0c9;min-height:1.2em;margin-top:6px}
+main{padding:20px 16px 40px}
+h2{font:700 20px "Outfit","Noto Sans KR",sans-serif;margin:0 0 10px}
+.list{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
+.list button{text-align:left;padding:10px 14px;line-height:1.4;display:grid;gap:2px}
+.list button[aria-current=true]{border-color:var(--hot);box-shadow:inset 4px 0 0 var(--hot)}
+.list small{color:var(--mute)}
+.list .n{float:right;color:var(--mute);font-size:13px}
+.help{margin-top:22px;color:var(--mute);font-size:15px;max-width:70ch}
+.help b{color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.legend span{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-size:13px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<h1>입모양 따라 말하기</h1>
+<p class="sub">2026년 12월 13일 통화, “죽는 날을 안다면”에서 나온 문장이에요. 얼굴을 보면서 입모양과 표정까지 따라 말해 보세요.</p>
+<div class="tabs" role="tablist">
+<button role="tab" id="tab-me" aria-selected="true">내가 할 말 (교정한 문장)</button>
+<button role="tab" id="tab-claude" aria-selected="false">Claude가 한 말</button>
+</div>
+</div></header>
+
+<section class="stage"><div class="wrap stagein">
+<div>
+<div class="faces" id="faces">
+<svg id="face" viewBox="0 0 400 440" role="img" aria-label="문장에 맞춰 입과 표정이 움직이는 얼굴">
+<defs><clipPath id="mclip"><path id="mclipP"/></clipPath></defs>
+<g id="head">
+<ellipse cx="200" cy="420" rx="150" ry="60" fill="#ff6b5b"/>
+<rect x="170" y="330" width="60" height="70" fill="var(--skin2)"/>
+<ellipse cx="200" cy="215" rx="138" ry="160" fill="var(--skin)"/>
+<ellipse cx="64" cy="230" rx="18" ry="30" fill="var(--skin2)"/>
+<ellipse cx="336" cy="230" rx="18" ry="30" fill="var(--skin2)"/>
+<path d="M62 200 C55 80 140 40 205 45 C285 48 350 95 338 200 C320 150 300 120 250 112 C200 140 120 140 92 120 C75 140 68 170 62 200Z" fill="var(--hair)"/>
+<path id="browL" fill="none" stroke="var(--hair)" stroke-width="9" stroke-linecap="round"/>
+<path id="browR" fill="none" stroke="var(--hair)" stroke-width="9" stroke-linecap="round"/>
+<g id="eyes">
+<ellipse id="eyeL" cx="145" cy="210" rx="20" ry="14" fill="#fff"/>
+<ellipse id="eyeR" cx="255" cy="210" rx="20" ry="14" fill="#fff"/>
+<circle id="pupL" cx="147" cy="211" r="9" fill="#2b2220"/>
+<circle id="pupR" cx="257" cy="211" r="9" fill="#2b2220"/>
+<rect id="lidL" x="120" y="190" width="50" height="0" fill="var(--skin)"/>
+<rect id="lidR" x="230" y="190" width="50" height="0" fill="var(--skin)"/>
+</g>
+<path d="M200 225 C195 250 188 262 194 268 C200 272 208 270 210 266" fill="none" stroke="var(--skin2)" stroke-width="5" stroke-linecap="round"/>
+<g id="mouth" transform="translate(200 308) scale(1.3) translate(-200 -308)">
+<path id="lips" fill="#c8656a"/>
+<path id="inner" fill="#4a1519"/>
+<g clip-path="url(#mclip)">
+<ellipse id="tbase" cx="200" cy="330" rx="34" ry="12" fill="#e0707a"/>
+<rect id="tUp" x="150" y="290" width="100" height="0" fill="#fbfbf6"/>
+<rect id="tLo" x="155" y="320" width="90" height="0" fill="#f0efe8"/>
+<ellipse id="tongue" cx="200" cy="305" rx="20" ry="7" fill="#e86f7c" opacity="0"/>
+</g>
+<rect id="fvT" x="170" y="300" width="60" height="8" rx="2" fill="#fbfbf6" opacity="0"/>
+<path id="lipline" fill="none" stroke="#8e3a40" stroke-width="2.5" stroke-linecap="round"/>
+</g>
+</g>
+</svg>
+<div class="cam" id="cam"><video id="vid" autoplay playsinline muted></video><span>내 얼굴 (거울)</span></div>
+</div>
+<div class="vis" aria-live="polite"><b id="vName">쉬기</b><div><span id="vDesc">재생을 누르면 입모양 이름과 요령이 여기에 떠요.</span><small id="vSound"></small></div></div>
+</div>
+
+<div class="side">
+<p class="en" id="en"></p>
+<p class="ko" id="ko"></p>
+<p class="pt" id="pt"></p>
+<p class="tip" id="tip"></p>
+<div class="ctrl">
+<button class="main" id="play">▶ 듣기</button>
+<button class="main" id="loop">듣고 따라 하기 ×3</button>
+<button id="stop" hidden>■ 멈추기</button>
+<div class="seg" role="group" aria-label="속도">
+<button data-r="0.7">느리게</button><button data-r="0.85">조금 느리게</button><button data-r="1">보통</button>
+</div>
+<button id="prev" aria-label="이전 문장">◀ 이전</button>
+<button id="next" aria-label="다음 문장">다음 ▶</button>
+<button id="camBtn" hidden>거울 켜기</button>
+</div>
+<div class="bar" id="bar"><i id="barI"></i></div>
+<div id="phase"></div>
+<div id="note"></div>
+<div class="ctrl" style="margin-top:8px">
+<button id="early" title="입이 소리보다 늦으면">입이 늦어요</button>
+<button id="late" title="입이 소리보다 빠르면">입이 빨라요</button>
+</div>
+</div>
+</div></section>
+
+<main><div class="wrap">
+<h2 id="listH">문장 고르기</h2>
+<div class="list" id="list"></div>
+<div class="help">
+<p><b>이렇게 하세요.</b> “듣고 따라 하기 ×3”을 누르면 듣기 한 번, 내 차례 한 번이 세 바퀴 돌아요. 내 차례에는 얼굴이 소리 없이 같은 속도로 입을 움직이니, 그 입에 맞춰 소리 내어 말하세요. 처음엔 느리게, 입에 붙으면 보통 속도로 올리세요.</p>
+<p><b>단어를 누르면</b> 그 단어 입모양만 세 배 느리게 세 번 보여 줘요. th, f, v, r, l, w처럼 한국어에 없는 소리는 문장에서 색으로 표시했어요.</p>
+<p id="envNote"></p>
+</div>
+<div class="legend" id="legend"></div>
+</div></main>
+
+<script>
+{
+const DATA = __DATA__;
+
+const VIS = {
+ REST:{n:"쉬기",d:"입에 힘을 빼고 살짝 닫아요.",o:.04,w:1,r:0,tu:0,tl:0,tg:0,li:0,sm:0},
+ MBP:{n:"m·b·p",d:"입술을 붙였다가 떼며 소리를 터뜨려요.",o:0,w:.95,r:.05,tu:0,tl:0,tg:0,li:0,sm:0},
+ FV:{n:"f·v",d:"윗니로 아랫입술을 살짝 물고 바람을 내보내요.",o:.12,w:1,r:0,tu:1,tl:0,tg:0,li:1,sm:.05},
+ TH:{n:"th",d:"혀끝을 윗니와 아랫니 사이로 살짝 내밀어요.",o:.22,w:1,r:0,tu:.9,tl:.6,tg:1,li:0,sm:0},
+ L:{n:"l",d:"입을 조금 열고 혀끝을 윗니 뒤 잇몸에 붙여요.",o:.38,w:1,r:0,tu:.6,tl:0,tg:2,li:0,sm:0},
+ R:{n:"r",d:"입술을 살짝 오므리고 혀끝은 어디에도 닿지 않게.",o:.22,w:.78,r:.6,tu:.3,tl:0,tg:0,li:0,sm:0},
+ WOO:{n:"w·oo",d:"입술을 동그랗게 앞으로 내밀어요.",o:.2,w:.58,r:1,tu:0,tl:0,tg:0,li:0,sm:0},
+ OH:{n:"o",d:"입을 둥글게 세로로 열어요.",o:.62,w:.72,r:.75,tu:.2,tl:0,tg:0,li:0,sm:0},
+ AA:{n:"a",d:"턱을 아래로 크게 내려 “아”.",o:.95,w:.95,r:.1,tu:.6,tl:.2,tg:0,li:0,sm:0},
+ AE:{n:"æ",d:"옆과 아래로 함께 크게 “애” (dad, hands).",o:.75,w:1.18,r:0,tu:.8,tl:.4,tg:0,li:0,sm:.15},
+ EH:{n:"e",d:"옆으로 중간쯤 벌려 “에”.",o:.5,w:1.1,r:0,tu:.7,tl:.3,tg:0,li:0,sm:.1},
+ EE:{n:"ee",d:"옆으로 길게, 이가 보이게 “이”.",o:.22,w:1.25,r:0,tu:.9,tl:.6,tg:0,li:0,sm:.3},
+ SCHWA:{n:"ə",d:"힘을 빼고 살짝 “어”. 약한 소리예요.",o:.32,w:.98,r:.1,tu:.3,tl:0,tg:0,li:0,sm:0},
+ CONS:{n:"t·d·n·s·k",d:"이를 살짝 보이게, 혀는 안에서 움직여요.",o:.16,w:1.05,r:0,tu:.8,tl:.5,tg:0,li:0,sm:0},
+ SH:{n:"sh·ch·j",d:"입술을 앞으로 내밀어 둥글게 “쉬”.",o:.2,w:.72,r:.8,tu:.8,tl:.5,tg:0,li:0,sm:0}
+};
+const MOODS = {
+ firm:{bh:-3,bi:-6,eye:.9,sm:-.15,max:.08,t:"단호하게: 눈썹을 살짝 모으고 웃지 않아요."},
+ warm:{bh:2,bi:1,eye:.85,sm:.55,max:1,t:"다정하게: 입꼬리를 올리고 눈을 부드럽게."},
+ soft:{bh:1,bi:6,eye:.9,sm:.05,max:.3,t:"조심스럽게: 눈썹 안쪽을 올리고 목소리를 낮춰요."},
+ curious:{bh:7,bi:2,eye:1.1,sm:.2,max:.6,t:"궁금하게: 눈썹을 올리고 눈을 크게."},
+ proud:{bh:1,bi:-3,eye:.95,sm:.45,max:.8,t:"뿌듯하게: 턱을 들고 살짝 미소."},
+ light:{bh:3,bi:0,eye:1,sm:.5,max:1,t:"가볍게: 편하게 웃으면서."},
+ impressed:{bh:8,bi:3,eye:1.15,sm:.35,max:.8,t:"감탄하며: 눈썹을 확 올리고 눈을 크게."},
+ relieved:{bh:2,bi:3,eye:.8,sm:.4,max:.8,t:"홀가분하게: 어깨 힘을 빼고 옅게 미소."}
+};
+const VOW={AA:1,AE:1,AH:1,AO:1,AW:1,AY:1,EH:1,ER:1,EY:1,IH:1,IY:1,OW:1,OY:1,UH:1,UW:1};
+const DIPH={AW:["AA","WOO"],AY:["AA","EE"],EY:["EH","EE"],OW:["OH","WOO"],OY:["OH","EE"]};
+const VMAP={AA:"AA",AE:"AE",AO:"OH",EH:"EH",ER:"R",IH:"EE",IY:"EE",UH:"WOO",UW:"WOO",B:"MBP",M:"MBP",P:"MBP",F:"FV",V:"FV",TH:"TH",DH:"TH",L:"L",R:"R",W:"WOO",Y:"EE",SH:"SH",ZH:"SH",CH:"SH",JH:"SH"};
+const FRIC={F:1,V:1,TH:1,DH:1,S:1,Z:1,SH:1,ZH:1,HH:1},STOP={P:1,B:1,T:1,D:1,K:1,G:1,CH:1,JH:1};
+const HOLD={MBP:1,FV:1,TH:1,L:1};
+const U=62;
+const LOCAL = location.protocol==="file:";
+
+const mem={};
+const store={get(k,d){try{const v=localStorage.getItem("lip:"+k);return v==null?(k in mem?mem[k]:d):JSON.parse(v)}catch(e){return k in mem?mem[k]:d}},set(k,v){mem[k]=v;try{localStorage.setItem("lip:"+k,JSON.stringify(v))}catch(e){}}};
+
+let group="me", idx=0, rate=store.get("rate",0.85), offset=store.get("offset",0);
+let tts=null, mode=LOCAL?"local":"silent", timeline=null;
+const $=id=>document.getElementById(id);
+
+function visOf(ph,word){
+ const base=ph.replace(/\d/g,""), st=ph.slice(-1);
+ if(word.f && VOW[base]) return ["SCHWA"];
+ if(base==="AH") return [st==="0"?"SCHWA":"AA"];
+ if(DIPH[base]) return DIPH[base];
+ return [VMAP[base]||"CONS"];
+}
+function weight(ph,word){
+ const base=ph.replace(/\d/g,""), st=ph.slice(-1);
+ let w = DIPH[base]?2:VOW[base]?1.6:FRIC[base]?1.1:STOP[base]?.8:1;
+ if(VOW[base]&&st==="1"&&word.s) w*=1.3;
+ if(word.f) w*=.6;
+ return w;
+}
+function median(a){if(!a.length)return 1;a=[...a].sort((x,y)=>x-y);return a[a.length>>1]}
+function kFor(id){const c=store.get("cal",{});return c[id]||median(Object.values(c))}
+
+function build(s){
+ // returns segs [{v, start, dur, wi}] in "speech units" scaled later
+ const segs=[]; let t=0, speech=0, pause=0;
+ const k=kFor(s.id);
+ const unit=U*k/rate;
+ s.t.forEach((tok,wi)=>{
+  if(tok.p){const d=tok.p===","?200:450; segs.push({v:"REST",start:t,dur:d,wi:-1}); t+=d; pause+=d; return;}
+  const raw=[];
+  tok.ph.forEach(ph=>{const vs=visOf(ph,tok),w=weight(ph,tok); vs.forEach(v=>raw.push({v,w:w/vs.length,ph}));});
+  raw.forEach((r,j)=>{
+   let d=r.w*unit; if(HOLD[r.v]) d=Math.max(d,100);
+   let v=r.v, mix=null;
+   if(v==="CONS"){ // inherit lip shape from nearest vowel
+    const nb=raw.slice(j+1).concat(raw.slice(0,j).reverse()).find(x=>!["CONS","MBP","FV","TH","L"].includes(x.v));
+    if(nb) mix=nb.v;
+   }
+   segs.push({v,mix,start:t,dur:d,wi}); t+=d; speech+=d;
+  });
+ });
+ segs.push({v:"REST",start:t,dur:300,wi:-1});
+ return {segs,total:t,speech,pause,unit,k};
+}
+
+function paramsAt(seg){
+ const a=VIS[seg.v]; if(!seg.mix) return a;
+ const b=VIS[seg.mix]; return {...a,w:a.w*.5+b.w*.5,r:a.r*.4+b.r*.6};
+}
+function segAt(tl,t){
+ for(const s of tl.segs) if(t<s.start+s.dur) return s;
+ return null;
+}
+
+// ---------- face rendering ----------
+const P={o:.04,w:1,r:0,tu:0,tl:0,tg:0,li:0,sm:0};
+const F={bh:0,bi:0,eye:1,nod:0};
+let blink=0,nextBlink=performance.now()+2500;
+function lerp(a,b,f){return a+(b-a)*f}
+function drawFace(){
+ const s=cur(), m=MOODS[s.mood];
+ const cx=200,cy=308;
+ const sm=Math.max(-.3,Math.min(m.max,m.sm+P.sm));
+ const W=62*P.w*(1-.3*P.r), H=2+44*P.o, c=-sm*12;
+ const ti=cy-H*.5, bi=cy+H*.62-P.li*H*.4;
+ const thU=7+4*P.r, thL=9+5*P.r-P.li*3;
+ const L=[cx-W,cy+c], R=[cx+W,cy+c];
+ const inner=`M${L} C${cx-W*.5},${ti} ${cx+W*.5},${ti} ${R} C${cx+W*.5},${bi} ${cx-W*.5},${bi} ${L}Z`;
+ const to=ti-thU, bo=bi+thL;
+ const outer=`M${L[0]-3},${L[1]} C${cx-W*.62},${to} ${cx-14},${to-3} ${cx},${to+4} C${cx+14},${to-3} ${cx+W*.62},${to} ${R[0]+3},${R[1]} C${cx+W*.6},${bo+2} ${cx-W*.6},${bo+2} ${L[0]-3},${L[1]}Z`;
+ $("lips").setAttribute("d",outer);
+ $("inner").setAttribute("d",inner);
+ $("mclipP").setAttribute("d",inner);
+ $("inner").style.opacity=P.o<.03?0:1;
+ $("lipline").setAttribute("d",`M${L} C${cx-W*.5},${(ti+bi)/2-1} ${cx+W*.5},${(ti+bi)/2-1} ${R}`);
+ $("lipline").style.opacity=P.o<.08?1:0;
+ const tU=$("tUp"); tU.setAttribute("x",cx-W*.75);tU.setAttribute("width",W*1.5);tU.setAttribute("y",ti-6);tU.setAttribute("height",6+9*P.tu);
+ const tL=$("tLo"); tL.setAttribute("x",cx-W*.65);tL.setAttribute("width",W*1.3);tL.setAttribute("y",bi-7*P.tl);tL.setAttribute("height",7*P.tl+6);
+ $("tbase").setAttribute("cy",bi-2);$("tbase").setAttribute("rx",W*.55);
+ const tg=$("tongue");
+ if(P.tg>.5&&P.tg<1.5){tg.setAttribute("cy",ti+9*P.tu+2);tg.setAttribute("rx",Math.max(10,W*.4));tg.setAttribute("ry",6);tg.style.opacity=1}
+ else if(P.tg>=1.5){tg.setAttribute("cy",ti+4);tg.setAttribute("rx",Math.max(8,W*.28));tg.setAttribute("ry",7);tg.style.opacity=1}
+ else tg.style.opacity=0;
+ const fv=$("fvT"); fv.setAttribute("x",cx-W*.45);fv.setAttribute("width",W*.9);fv.setAttribute("y",ti-2);fv.style.opacity=P.li;
+ // brows
+ const by=172-F.bh, inn=F.bi;
+ $("browL").setAttribute("d",`M112 ${by+4} Q140 ${by-8} 172 ${by-inn}`);
+ $("browR").setAttribute("d",`M228 ${by-inn} Q260 ${by-8} 288 ${by+4}`);
+ const ry=14*F.eye*(1-blink);
+ for(const e of ["eyeL","eyeR"]) $(e).setAttribute("ry",Math.max(.5,ry));
+ for(const p of ["pupL","pupR"]){$(p).setAttribute("r",Math.min(9,Math.max(.5,ry-2)));}
+ $("head").setAttribute("transform",`translate(0 ${F.nod})`);
+}
+
+// ---------- playback state ----------
+let play=null; // {tl, t0, lastMs, lastAt, kind:'sound'|'silent'|'slow', from, to, speed, done}
+let raf=0;
+function tick(now){
+ raf=requestAnimationFrame(tick);
+ if(now>nextBlink){blink=1;setTimeout(()=>blink=0,120);nextBlink=now+2500+Math.random()*2500}
+ const s=cur(), m=MOODS[s.mood];
+ let target=VIS.REST, wi=-1, stressed=false, t=0, seg=null;
+ if(play){
+  if(play.kind==="sound"&&play.src==="tts"){
+   if(play.lastAt!=null && ttsState==="speaking") t=play.lastMs+Math.min(150,now-play.lastAt);
+   else t=play.lastMs||0;
+   t=Math.max(t,play.maxT||0); play.maxT=t;
+  } else if(play.kind==="sound"&&play.src==="local"){
+   t=now-play.t0+(play.adj||0);
+  } else {
+   t=play.from+(now-play.t0)*play.speed;
+  }
+  const tq=t+60+offset;
+  if(play.kind==="slow"&&tq>=play.to){ if(--play.reps>0){play.t0=now}else{endPlay();$("phase").textContent="";return;} }
+  seg=segAt(play.tl,play.kind==="slow"?Math.min(tq,play.to-1):tq);
+  if(seg){target=paramsAt(seg);wi=seg.wi;stressed=wi>=0&&s.t[wi].s;}
+  const tot=play.kind==="slow"?play.to-play.from:play.tl.total;
+  const prog=play.kind==="slow"?(t-play.from)/tot:t/tot;
+  $("barI").style.width=Math.max(0,Math.min(100,prog*100))+"%";
+  if(play.kind==="silent"&&t>=play.tl.total+300) endPlay("ok");
+ }
+ const f=1-Math.exp(-16/38);
+ for(const k in P) P[k]=lerp(P[k],target[k],f);
+ const q=play&&s.mood&&isQ(s)&&play.tl&&t>play.tl.total-700?5:0;
+ F.bh=lerp(F.bh,m.bh+(stressed?4:0)+q,.15); F.bi=lerp(F.bi,m.bi,.15); F.eye=lerp(F.eye,m.eye,.15);
+ F.nod=lerp(F.nod,stressed?4:0,.12);
+ drawFace();
+ if(wi!==shownWord){shownWord=wi;markWord(wi)}
+ const vk=seg?seg.v:"REST"; if(vk!==shownVis){shownVis=vk;showVis(vk)}
+}
+let shownWord=-2, shownVis="";
+function isQ(s){return s.t.some(x=>x.p==="?")}
+function markWord(wi){document.querySelectorAll("#en .wd").forEach(e=>e.classList.toggle("on",+e.dataset.i===wi))}
+function showVis(k){const v=VIS[k];$("vName").textContent=v.n;$("vDesc").textContent=v.d;}
+
+// ---------- tts ----------
+let ttsState="idle";
+function setNote(t){$("note").textContent=t||""}
+function startTTS(tl){
+ return new Promise(res=>{
+  const s=cur();
+  play={kind:"sound",src:"tts",tl,lastMs:0,lastAt:null,maxT:0,id:s.id};
+  const text=plain(s);
+  tts.speak(text,{rate,language:"en"}).then(r=>{
+   if(play&&play.src==="tts") calibrate(s,tl,r&&r.playedMs);
+   endPlay(); res("ok");
+  }).catch(e=>{
+   endPlay();
+   if(e&&e.code==="rate_limited"){setNote("지금은 목소리 사용이 잠시 막혔어요. 이번 회차는 소리 없이 입모양만 보여 드릴게요.");res("limited")}
+   else if(e&&(e.code==="not_granted"||e.code==="unavailable")){tts=null;mode="silent";envText();setNote("이 화면에서는 목소리를 쓸 수 없어 입모양만 보여 드려요.");res("off")}
+   else if(e&&e.code==="no_gesture"){setNote("화면을 한 번 누른 뒤 다시 재생해 주세요.");res("stop")}
+   else res("stop");
+  });
+ });
+}
+function calibrate(s,tl,playedMs){ if(playedMs>300) saveK(s,tl,playedMs); }
+function plain(s){return s.t.map((x,i)=>x.p?x.p:(i&&!s.t[i-1].p?" ":(i?" ":""))+x.w).join("").replace(/\s+([,.?!])/g,"$1").trim()}
+
+// ---------- local speech ----------
+let voice=null;
+function pickVoice(){const vs=speechSynthesis.getVoices();voice=vs.find(v=>/en-US/i.test(v.lang)&&/natural|online|google/i.test(v.name))||vs.find(v=>/en-US/i.test(v.lang))||vs.find(v=>/^en/i.test(v.lang))||null}
+function startLocal(tl,textOverride,wordMap){
+ return new Promise(res=>{
+  if(!voice){res("novoice");return}
+  const s=cur();
+  const text=textOverride||plain(s);
+  const u=new SpeechSynthesisUtterance(text); u.voice=voice; u.lang=voice.lang; u.rate=rate;
+  const starts=[]; let pos=0; const map=wordMap||s.t.map((x,i)=>x.p?null:i);
+  if(!textOverride) s.t.forEach((x,i)=>{if(!x.p){const j=text.indexOf(x.w,pos);starts.push([j,i]);pos=j+x.w.length}});
+  const p={kind:"sound",src:"local",tl,t0:performance.now(),adj:0};
+  u.onstart=()=>{p.t0=performance.now();play=p};
+  u.onboundary=e=>{if(e.name&&e.name!=="word")return;const hit=starts.filter(z=>z[0]<=e.charIndex).pop();if(!hit)return;const seg=tl.segs.find(g=>g.wi===hit[1]);if(seg){p.adj=seg.start-(performance.now()-p.t0)}};
+  u.onend=()=>{if(play===p){calibrateLocal(s,tl,performance.now()-p.t0);endPlay();res("ok")}else res("stop")};
+  u.onerror=()=>{if(play===p)endPlay();res("stop")};
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+ });
+}
+
+// ---------- calibration ----------
+function saveK(s,tl,elapsed){
+ const spoken=elapsed-tl.pause; if(spoken<200) return;
+ const k=tl.k*spoken/tl.speech; // speech estimate was speechUnits scaled by old k
+ if(!(k>.4&&k<2.5)) return;
+ const c=store.get("cal",{}); c[s.id]=c[s.id]?c[s.id]*.5+k*.5:k; store.set("cal",c);
+}
+function calibrateLocal(s,tl,ms){saveK(s,tl,ms)}
+
+// ---------- flow ----------
+let cycle=null; // {n, i}
+function endPlay(r){const p=play;play=null;$("barI").style.width="0%";if(p&&p.done)p.done(r||"stop");}
+function stopAll(){
+ cycle=null; endPlay("stop");
+ if(tts&&ttsState!=="idle") tts.stop().catch(()=>{});
+ if(LOCAL&&window.speechSynthesis) speechSynthesis.cancel(); $("phase").textContent=""; busy(false);
+}
+function busy(b){$("stop").hidden=!b;$("play").disabled=b;$("loop").disabled=b;}
+async function listenOnce(){
+ const tl=build(cur()); timeline=tl;
+ $("bar").classList.remove("me");
+ let r="silent";
+ if(mode==="tts"&&tts) r=await startTTS(tl);
+ else if(mode==="local"&&voice) r=await startLocal(tl);
+ if(r==="ok"||r==="stop") return r;
+ if(!cycle) return "stop";
+ return silentRun(tl);
+}
+function silentRun(tl){
+ return new Promise(res=>{ play={kind:"silent",tl,t0:performance.now(),from:0,speed:1,done:res}; });
+}
+function wait(ms){return new Promise(r=>setTimeout(r,ms))}
+async function doPlay(){
+ busy(true); setNote(""); $("phase").textContent="듣기";
+ cycle={solo:true};
+ const c=cycle;
+ const r=await listenOnce();
+ if(cycle===c){if(r==="ok")bump();cycle=null;$("phase").textContent="";busy(false);}
+}
+async function doLoop(){
+ busy(true); setNote("");
+ const c=cycle={n:3};
+ for(let i=1;i<=3;i++){
+  if(cycle!==c) return;
+  $("phase").textContent=`${i}/3 듣기: 입과 얼굴을 보세요`;
+  const r=await listenOnce();
+  if(cycle!==c) return;
+  if(r==="stop"){stopAll();return}
+  await wait(500); if(cycle!==c) return;
+  $("phase").textContent=`${i}/3 내 차례: 얼굴에 맞춰 소리 내어 말하세요`;
+  $("bar").classList.add("me");
+  const tl=build(cur());
+  const r2=await silentRun(tl);
+  $("bar").classList.remove("me");
+  if(r2!=="ok"){if(cycle===c)stopAll();return}
+  if(cycle!==c) return;
+  bump();
+  await wait(700);
+ }
+ if(cycle===c){cycle=null;$("phase").textContent="잘했어요. 한 번 더 하거나 다음 문장으로 가세요.";busy(false)}
+}
+function slowWord(wi){
+ stopAll();
+ const s=cur(), tl=build(s);
+ const segs=tl.segs.filter(g=>g.wi===wi); if(!segs.length) return;
+ const from=segs[0].start, to=segs[segs.length-1].start+segs[segs.length-1].dur;
+ play={kind:"slow",tl,t0:performance.now(),from,to,speed:1/3,reps:3};
+ $("phase").textContent=`“${s.t[wi].w}” 입모양을 세 배 느리게`;
+ if(mode==="local"&&voice){const u=new SpeechSynthesisUtterance(s.t[wi].w);u.voice=voice;u.lang=voice.lang;u.rate=.7;speechSynthesis.speak(u)}
+}
+
+// ---------- UI ----------
+const HS=/(th|ph|wr|f|v|r|l|w)/gi;
+function esc(t){return t.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function list(){return DATA.filter(x=>x.g===group)}
+function cur(){return list()[idx]}
+function bump(){const c=store.get("count",{}),id=cur().id;c[id]=(c[id]||0)+1;store.set("count",c);renderList()}
+function render(){
+ const s=cur();
+ $("en").innerHTML=s.t.map((x,i)=>x.p?esc(x.p):(i?" ":"")+`<span class="wd${x.s?" st":""}" data-i="${i}" role="button" tabindex="0">${esc(x.w).replace(HS,'<span class="hs">$1</span>')}</span>`).join("");
+ $("ko").textContent=s.ko; $("pt").textContent="표정: "+MOODS[s.mood].t; $("tip").textContent="발음: "+s.tip;
+ shownWord=-2; renderList();
+}
+function renderList(){
+ const c=store.get("count",{});
+ $("list").innerHTML=list().map((s,i)=>`<button data-k="${i}" aria-current="${i===idx}"><span><span class="n">${c[s.id]?c[s.id]+"회":""}</span>${esc(plain(s))}</span><small>${esc(s.ko)}</small></button>`).join("");
+}
+function go(i){stopAll();const n=list().length;idx=(i+n)%n;render()}
+function setGroup(g){stopAll();group=g;idx=0;$("tab-me").setAttribute("aria-selected",g==="me");$("tab-claude").setAttribute("aria-selected",g==="claude");render()}
+function setRate(r){rate=r;store.set("rate",r);document.querySelectorAll(".seg button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.r===r));if(tts&&tts.setRate)tts.setRate(r).catch(()=>{})}
+function envText(){
+ $("envNote").textContent = mode==="tts" ? "Claude 목소리로 재생해요. 거울 기능은 바탕화면에 저장된 같은 파일을 Chrome이나 Edge로 열면 쓸 수 있어요."
+ : mode==="local" ? "PC에서 연 파일이라 브라우저 영어 음성으로 재생해요. “거울 켜기”로 내 얼굴을 옆에 띄워 입모양을 비교하세요."
+ : "이 화면에서는 소리를 낼 수 없어 입모양만 보여 줘요. 데스크톱 Chrome에서 열면 Claude 목소리로 들을 수 있어요. 거울 앞에서 따라 해 보세요.";
+}
+$("legend").innerHTML=Object.values(VIS).filter(v=>v.n!=="쉬기").map(v=>`<span><b>${esc(v.n)}</b> ${esc(v.d)}</span>`).join("");
+
+$("play").onclick=doPlay; $("loop").onclick=doLoop; $("stop").onclick=stopAll;
+$("prev").onclick=()=>go(idx-1); $("next").onclick=()=>go(idx+1);
+$("tab-me").onclick=()=>setGroup("me"); $("tab-claude").onclick=()=>setGroup("claude");
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>setRate(+b.dataset.r));
+$("early").onclick=()=>{offset+=50;store.set("offset",offset);setNote(`입을 ${offset}ms 앞당겼어요.`)};
+$("late").onclick=()=>{offset-=50;store.set("offset",offset);setNote(`입을 ${-offset}ms 늦췄어요.`.replace("-",""))};
+$("list").onclick=e=>{const b=e.target.closest("button[data-k]");if(b)go(+b.dataset.k)};
+$("en").onclick=e=>{const w=e.target.closest(".wd");if(w)slowWord(+w.dataset.i)};
+$("en").onkeydown=e=>{const w=e.target.closest(".wd");if(w&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();slowWord(+w.dataset.i)}};
+document.addEventListener("keydown",e=>{
+ if(e.target.closest("button,.wd,input"))return;
+ if(e.key===" "){e.preventDefault();($("stop").hidden?doPlay:stopAll)()}
+ else if(e.key==="ArrowRight")go(idx+1); else if(e.key==="ArrowLeft")go(idx-1);
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopAll()});
+
+if(LOCAL){
+ $("camBtn").hidden=false;
+ $("camBtn").onclick=async()=>{
+  const cam=$("cam");
+  if(cam.style.display==="block"){const st=$("vid").srcObject;st&&st.getTracks().forEach(t=>t.stop());cam.style.display="none";$("faces").classList.remove("two");$("camBtn").textContent="거울 켜기";return}
+  try{const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:false});$("vid").srcObject=st;cam.style.display="block";$("faces").classList.add("two");$("camBtn").textContent="거울 끄기"}
+  catch(e){setNote("카메라를 켤 수 없어요. 브라우저 주소창의 카메라 권한을 확인해 주세요.")}
+ };
+ if(window.speechSynthesis){pickVoice();speechSynthesis.onvoiceschanged=pickVoice}
+}
+
+setRate(rate); render(); envText(); requestAnimationFrame(tick);
+
+if(!LOCAL&&window.claude&&window.claude.use){
+ window.claude.use("tts").then(t=>{
+  if(!t) return;
+  tts=t; mode="tts"; envText();
+  t.setRate&&t.setRate(rate).catch(()=>{});
+  t.onState(e=>{ttsState=e.state; if(e.state==="speaking"&&play&&play.src==="tts"&&play.lastAt==null){play.lastAt=performance.now();}});
+  t.onPosition(e=>{if(play&&play.src==="tts"){play.lastMs=e.ms;play.lastAt=performance.now()}});
+ }).catch(()=>{});
+}
+}
+</script>
+</body>
+</html>
