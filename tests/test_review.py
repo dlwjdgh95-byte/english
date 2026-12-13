@@ -83,7 +83,7 @@ def test_date_and_source_default(conn):
     assert review.apply_reviews(conn, doc(conv), D(2026, 12, 14), RC).ok
 
 
-def test_apply_twice_is_idempotent_and_update_changes(conn):
+def test_accept_apply_twice_is_idempotent_and_update_changes(conn):
     cid = make_card(conn, "went for a walk", D(2026, 12, 13))
     d = doc(R(cid, "2026-12-14"), days=[{"date": "2026-12-14", "kind": "review_only",
                                          "review_minutes": 3}])
@@ -103,7 +103,7 @@ def test_apply_twice_is_idempotent_and_update_changes(conn):
         "review_only", 3)
 
 
-def test_out_of_order_apply_equals_in_order(tmp_path):
+def test_accept_out_of_order_apply_equals_in_order(tmp_path):
     entries = [R(1, "2026-12-14"), R(1, "2026-12-15", "hint"), R(1, "2026-12-16"),
                R(2, "2026-12-15", "fail"), R(2, "2026-12-16"),
                {"card": 1, "date": "2026-12-19", "source": "conversation"}, R(2, "2026-12-20")]

@@ -234,7 +234,7 @@ def _chat_doc(n):
     return {"version": 1, "items": items}
 
 
-def test_backdated_approve_and_apply(tmp_path, capsys, monkeypatch):
+def test_accept_backdated_approve_and_apply(tmp_path, capsys, monkeypatch):
     """설계 7-4: 12/14 에 말로 승인한 카드를 12/15 에 --date 2026-12-14 로 승인 → 다음 복습 12/15."""
     from smalltalk import cards_cli
     monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
