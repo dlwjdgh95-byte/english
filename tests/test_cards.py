@@ -157,7 +157,8 @@ def test_duplicate_chunk_and_revive(db):
     assert res3.draft_ids == [cid]
 
 
-def test_approve_limit_and_export(db):
+def test_approve_limit_and_export(db, monkeypatch):
+    monkeypatch.setattr(CC, "max_new_per_day", 3)  # 상한 검사용 (기본은 5)
     conn, sid = db
     ids, _ = cards.select_utterances(conn, sid, [0, 1, 2, 3, 4], DAY, CC)
     texts = ["went for a walk", "ate lunch with", "was really tired", "had a blast", "No way!"]
@@ -240,6 +241,7 @@ def test_accept_backdated_approve_and_apply(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
     conn = connect(tmp_path / "home" / "smalltalk.db")
     cfg = Config()
+    cfg.cards.max_new_per_day = 3
     today = date(2026, 12, 15)
 
     def run(*argv):

@@ -328,3 +328,74 @@ def test_problem_card_by_lapses(conn):
     fails = [R(cid, d, "fail") for d in ("2026-12-14", "2026-12-15", "2026-12-16")]
     assert review.apply_reviews(conn, doc(*fails, R(cid, "2026-12-17")), D(2026, 12, 17), RC).ok
     assert review.problem_cards(conn, RC) == {cid: ["lapses"]}  # 통과해도 누적 실패는 남음
+
+
+def test_days_only_doc_records_chat_only_session(conn):
+    res = review.apply_reviews(conn, {"version": 1, "days": [{"date": "2026-12-14", "kind": "full"}]},
+                               D(2026, 12, 14), RC)
+    assert res.ok, res.errors
+    assert [tuple(r) for r in conn.execute("SELECT day, kind FROM practice_day")] == [
+        ("2026-12-14", "full")]
+
+
+# ---------- sync ----------
+
+def _home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SMALLTALK_HOME", str(home))
+    return home, connect(home / "smalltalk.db")
+
+
+def test_sync_without_doc_backs_up_rotates_and_exports(tmp_path, capsys, monkeypatch):
+    home, conn = _home(tmp_path, monkeypatch)
+    make_card(conn, "went for a walk", date.today() - timedelta(days=1))
+    conn.close()
+    bdir = home / "backup"
+    bdir.mkdir()
+    for i in range(1, 9):
+        (bdir / f"smalltalk-2020-01-0{i}.db").write_bytes(b"")
+    assert cli.main(["sync"]) == 0
+    out = capsys.readouterr().out
+    files = sorted(p.name for p in bdir.iterdir())
+    assert len(files) == 7 and files[-1] == f"smalltalk-{date.today().isoformat()}.db"
+    assert "smalltalk-2020-01-01.db" not in files and "smalltalk-2020-01-02.db" not in files
+    b = sqlite3.connect(bdir / files[-1])
+    assert b.execute("SELECT COUNT(*) FROM card").fetchone()[0] == 1
+    b.close()
+    full = (home / "review-plan.md").read_text(encoding="utf-8")
+    compact = (home / "review-plan-compact.md").read_text(encoding="utf-8")
+    assert "전체 목록" in full and "기억용 축약본" in compact
+    assert str(home / "review-plan.md") in out and str(home / "review-plan-compact.md") in out
+    assert cli.main(["sync"]) == 0  # 같은 날 다시: 덮어씀
+    assert len(list(bdir.iterdir())) == 7
+
+
+def test_sync_with_valid_doc_applies_then_exports(tmp_path, capsys, monkeypatch):
+    home, conn = _home(tmp_path, monkeypatch)
+    today = date.today()
+    cid = make_card(conn, "went for a walk", today - timedelta(days=1))
+    conn.close()
+    f = tmp_path / "r.json"
+    f.write_text(json.dumps(doc(R(cid, today.isoformat()))), encoding="utf-8")
+    assert cli.main(["sync", str(f)]) == 0
+    assert "적용했습니다" in capsys.readouterr().out
+    conn = connect(home / "smalltalk.db")
+    assert conn.execute("SELECT COUNT(*) FROM review_log").fetchone()[0] == 1
+    assert "| 3일 |" in (home / "review-plan.md").read_text(encoding="utf-8")
+    assert (home / "review-plan-compact.md").exists()
+    # 백업은 적용 전 상태
+    b = sqlite3.connect(home / "backup" / f"smalltalk-{today.isoformat()}.db")
+    assert b.execute("SELECT COUNT(*) FROM review_log").fetchone()[0] == 0
+    b.close()
+
+
+def test_sync_with_invalid_doc_exits_2_without_export(tmp_path, capsys, monkeypatch):
+    home, conn = _home(tmp_path, monkeypatch)
+    cid = make_card(conn, "went for a walk", date.today() - timedelta(days=1))
+    conn.close()
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(doc(R(cid, "2999-01-01"))), encoding="utf-8")
+    assert cli.main(["sync", str(bad)]) == 2
+    assert "미래" in capsys.readouterr().out
+    assert not (home / "review-plan.md").exists() and not (home / "review-plan-compact.md").exists()
+    assert len(list((home / "backup").iterdir())) == 1

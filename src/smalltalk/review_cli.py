@@ -1,9 +1,10 @@
-"""3단계 명령: review apply | review log, today, plan export, week."""
+"""3단계 명령: review apply | review log, today, plan export, week, sync."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
@@ -11,9 +12,11 @@ from pathlib import Path
 from . import briefing, review
 from . import schedule as S
 from .cards import CardError
-from .config import Config
+from .cards_cli import command_day
+from .config import Config, home_dir
 
-COMMANDS = ("review", "today", "plan", "week")
+COMMANDS = ("review", "today", "plan", "week", "sync")
+BACKUP_KEEP = 7
 
 
 def add_parsers(sub) -> None:
@@ -37,12 +40,18 @@ def add_parsers(sub) -> None:
     pe = pl.add_parser("export", help="계획 블록 (기본: 기억용 축약본, --full: 프로젝트 파일용 전체)")
     pe.add_argument("--date", help="기준 날짜 YYYY-MM-DD (기본: 오늘)")
     pe.add_argument("--full", action="store_true",
-                    help="진행 중인 카드 전체, 크기 한도 없음 (english/review-plan.md 용)")
+                    help="진행 중인 카드 전체, 크기 한도 없음 (review-plan.md 용)")
     pe.add_argument("--out", type=Path)
 
     wk = sub.add_parser("week", help="주간 점검 (기준 날짜까지 7일)")
     wk.add_argument("--date", help="마지막 날 YYYY-MM-DD (기본: 오늘)")
     wk.add_argument("--json", action="store_true")
+
+    sy = sub.add_parser("sync", help="세션 뒤 한 번에: DB 백업, 결과 저장(있으면), 계획 두 가지 파일로 내보내기")
+    src = sy.add_mutually_exclusive_group()
+    src.add_argument("file", nargs="?", help="복습 결과 JSON 파일 경로, - 는 표준 입력")
+    src.add_argument("--clipboard", action="store_true")
+    sy.add_argument("--date", help="기준 날짜 YYYY-MM-DD (기본: 오늘)")
 
 
 def _day(s: str | None, today: date) -> date:
@@ -54,6 +63,47 @@ def _day(s: str | None, today: date) -> date:
         raise CardError(f"날짜 형식이 아닙니다: {s} (YYYY-MM-DD)") from None
 
 
+def _apply_doc(args: argparse.Namespace, conn, today: date, rc, dry_run: bool) -> int:
+    """review apply 와 sync 가 함께 쓰는 결과 문서 읽기와 저장. 성공 0, 오류 2."""
+    if args.clipboard:
+        from .clipboard import read_clipboard
+        raw = read_clipboard()
+    elif args.file == "-":
+        raw = sys.stdin.read()
+    else:
+        raw = Path(args.file).read_text(encoding="utf-8-sig")
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as e:
+        print(f"JSON 을 읽을 수 없습니다: {e}", file=sys.stderr)
+        return 2
+    res = review.apply_reviews(conn, doc, today, rc, dry_run)
+    if not res.ok:
+        print(f"적용하지 않았습니다 (오류 {len(res.errors)}개).")
+        for e in res.errors:
+            print(f"  {e}")
+        return 2
+    print("확인만 했습니다 (저장 안 함)." if dry_run else "적용했습니다.")
+    for line in res.lines:
+        print(f"  {line}")
+    return 0
+
+
+def _backup(conn, cfg: Config, today: date) -> Path:
+    """sqlite3 백업 API 로 <backup_dir>/smalltalk-YYYY-MM-DD.db (같은 날은 덮어씀), 최신 7개만 남김."""
+    bdir = Path(cfg.sync.backup_dir) if cfg.sync.backup_dir else home_dir() / "backup"
+    bdir.mkdir(parents=True, exist_ok=True)
+    dest = bdir / f"smalltalk-{today.isoformat()}.db"
+    b = sqlite3.connect(dest)
+    try:
+        conn.backup(b)
+    finally:
+        b.close()
+    for old in sorted(bdir.glob("smalltalk-????-??-??.db"))[:-BACKUP_KEEP]:
+        old.unlink()
+    return dest
+
+
 def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) -> int:
     today = today or date.today()
     rc = cfg.review
@@ -61,31 +111,11 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
         S.check_config(rc)
         if args.cmd == "review":
             if args.review_cmd == "apply":
-                if args.clipboard:
-                    from .clipboard import read_clipboard
-                    raw = read_clipboard()
-                elif args.file == "-":
-                    raw = sys.stdin.read()
-                else:
-                    raw = Path(args.file).read_text(encoding="utf-8-sig")
-                try:
-                    doc = json.loads(raw)
-                except json.JSONDecodeError as e:
-                    print(f"JSON 을 읽을 수 없습니다: {e}", file=sys.stderr)
-                    return 2
-                res = review.apply_reviews(conn, doc, today, rc, args.dry_run)
-                if not res.ok:
-                    print(f"적용하지 않았습니다 (오류 {len(res.errors)}개).")
-                    for e in res.errors:
-                        print(f"  {e}")
-                    return 2
-                print("확인만 했습니다 (저장 안 함)." if args.dry_run else "적용했습니다.")
-                for line in res.lines:
-                    print(f"  {line}")
-                if not args.dry_run:
-                    print("계획 새로 내보내기: smalltalk plan export --full (english/review-plan.md),"
+                code = _apply_doc(args, conn, today, rc, args.dry_run)
+                if code == 0 and not args.dry_run:
+                    print("계획 새로 내보내기: smalltalk plan export --full (review-plan.md),"
                           " smalltalk plan export (기억 블록)")
-                return 0
+                return code
             if args.review_cmd == "recompute":
                 print(f"다시 계산했습니다: 카드 {review.recompute_all(conn, rc)}장")
                 return 0
@@ -118,6 +148,21 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                 print(f"저장했습니다: {args.out} ({len(out.encode('utf-8'))}바이트)")
             else:
                 print(out)
+            return 0
+
+        if args.cmd == "sync":
+            day = command_day(args.date, today)
+            print(f"백업했습니다: {_backup(conn, cfg, today)}")
+            if args.file or args.clipboard:
+                code = _apply_doc(args, conn, day, rc, False)
+                if code:
+                    return code
+            for name, full in (("review-plan.md", True), ("review-plan-compact.md", False)):
+                out = home_dir() / name
+                out.write_text(briefing.plan_export(conn, day, cfg, full=full) + "\n", encoding="utf-8")
+                print(f"저장했습니다: {out}")
+            print("review-plan.md 는 프로젝트 파일 review-plan.md 로 올리고,"
+                  " review-plan-compact.md 로 프로젝트 기억의 계획 블록을 통째로 바꾸세요.")
             return 0
 
         if args.cmd == "week":
