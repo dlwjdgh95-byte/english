@@ -2,9 +2,11 @@
 - 127.0.0.1:8765 에서 index.html 제공
 - POST /token : Simli 세션 토큰 발급을 중계 (API 키는 브라우저로 내려가지 않음)
 - GET /usage  : 이번 달 Simli 사용 초
+- POST /listen, /heartbeat : '입과 소리 맞추기' 모드에서 CABLE Output의 '이 장치로 듣기'를 끄고 켬
+  (NirSoft svcl.exe를 이 폴더에 두면 동작. 페이지 신호가 6초 끊기거나 서버가 꺼지면 다시 켬)
 API 키: 같은 폴더의 simli_key.txt 한 줄, 또는 환경변수 SIMLI_API_KEY
 """
-import json, os, re, sys, time, datetime, urllib.request, urllib.error
+import atexit, json, os, re, subprocess, sys, threading, time, datetime, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 HOST, PORT = "127.0.0.1", 8765
@@ -12,6 +14,53 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 API = "https://api.simli.ai"
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
+LISTEN_DEVICE = os.environ.get("SIMLI_LISTEN_DEVICE", "CABLE Output")
+HB_TIMEOUT = 6.0
+
+# '이 장치로 듣기' 상태: 페이지가 끈 동안만 listen_off=True
+LS = {"off": False, "hb": 0.0}
+LOCK = threading.Lock()
+
+
+def svcl_path():
+    for p in (os.path.join(HERE, "svcl.exe"), os.path.join(HERE, "svcl", "svcl.exe")):
+        if os.path.exists(p):
+            return p
+    return ""
+
+
+def set_listen(on):
+    """고정된 명령만 실행. 성공하면 True"""
+    exe = svcl_path()
+    if not exe:
+        return False
+    try:
+        r = subprocess.run([exe, "/SetListenToThisDevice", LISTEN_DEVICE, "1" if on else "0"],
+                           timeout=10, capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def restore_listen(why=""):
+    with LOCK:
+        was_off = LS["off"]
+        LS["off"] = False
+    if svcl_path():
+        ok = set_listen(True)
+        if was_off or why:
+            sys.stderr.write("%s 이 장치로 듣기 켬 (%s) %s\n" % (time.strftime("%H:%M:%S"), why or "복구", "OK" if ok else "실패"))
+
+
+def watchdog():
+    while True:
+        time.sleep(1)
+        with LOCK:
+            stale = LS["off"] and time.monotonic() - LS["hb"] > HB_TIMEOUT
+        if stale:
+            restore_listen("페이지 신호 끊김")
 
 
 def api_key():
@@ -92,20 +141,49 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/usage":
             self._json(*month_usage())
         elif self.path == "/status":
-            self._json(200, {"key": bool(api_key())})
+            self._json(200, {"key": bool(api_key()), "svcl": bool(svcl_path())})
         else:
             self.send_error(404)
 
     def do_POST(self):
         if not self._ok_host():
             return
-        if self.path != "/token":
-            return self.send_error(404)
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in ALLOWED_ORIGINS:
+            return self.send_error(403)
         try:
             n = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
         except Exception:
             return self._json(400, {"error": "bad_json"})
+        if not isinstance(body, dict):
+            return self._json(400, {"error": "bad_json"})
+        if self.path == "/heartbeat":
+            with LOCK:
+                if LS["off"]:
+                    LS["hb"] = time.monotonic()
+                return self._json(200, {"listen_off": LS["off"]})
+        if self.path == "/listen":
+            on = bool(body.get("on"))
+            if not svcl_path():
+                return self._json(501, {"error": "no_svcl"})
+            if on:
+                restore_listen()
+                return self._json(200, {"listen_off": False})
+            with LOCK:
+                LS["off"] = True
+                LS["hb"] = time.monotonic()
+            if set_listen(False):
+                return self._json(200, {"listen_off": True})
+            restore_listen("끄기 실패")
+            return self._json(500, {"error": "svcl_failed"})
+        if self.path == "/quit":
+            restore_listen("끄기")
+            self._json(200, {"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+        if self.path != "/token":
+            return self.send_error(404)
         face = str(body.get("faceId", ""))
         if not UUID.match(face):
             return self._json(400, {"error": "bad_face"})
@@ -118,6 +196,32 @@ class H(BaseHTTPRequestHandler):
         self._json(st if st >= 400 else 502, js)
 
 
+def _console_close_guard():
+    """콘솔 창 X로 닫을 때도 듣기를 다시 켜도록 (Windows)"""
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+    HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+
+    def handler(_evt):
+        restore_listen("서버 종료")
+        return False
+    _console_close_guard.h = HANDLER(handler)  # 참조 유지
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(_console_close_guard.h, True)
+
+
 if __name__ == "__main__":
     print(f"Simli 실사 얼굴 서버: http://{HOST}:{PORT}  (키 {'있음' if api_key() else '없음: simli_key.txt를 만들어 주세요'})")
-    ThreadingHTTPServer((HOST, PORT), H).serve_forever()
+    print("입과 소리 맞추기: " + ("svcl.exe 있음" if svcl_path() else "svcl.exe 없음 (이 폴더에 두면 켤 수 있어요)"))
+    restore_listen("서버 시작")
+    atexit.register(restore_listen, "서버 종료")
+    _console_close_guard()
+    threading.Thread(target=watchdog, daemon=True).start()
+    srv = ThreadingHTTPServer((HOST, PORT), H)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        restore_listen("서버 종료")

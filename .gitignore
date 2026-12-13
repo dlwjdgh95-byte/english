@@ -8,3 +8,5 @@ build/
 .pytest_cache/
 *.db
 tools/simli-face/simli_key.txt
+tools/simli-face/svcl.exe
+tools/simli-face/svcl/
