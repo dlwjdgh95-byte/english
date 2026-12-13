@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "smalltalk"
+version = "0.2.0"
+description = "영어 잡담 녹음을 전사하고 막힘 후보와 유창성 지표를 기록하는 개인용 도구"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+# av 17 이상은 faster-whisper 1.2.1 의 decode_audio 와 맞지 않는다 (metadata_errors 인자 제거)
+whisper = ["faster-whisper>=1.2", "av>=11,<17"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+smalltalk = "smalltalk.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/smalltalk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["model: needs faster-whisper and a sample recording (SMALLTALK_MODEL_TESTS=1)"]
