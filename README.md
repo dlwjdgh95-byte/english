@@ -33,7 +33,7 @@ pip install -e ".[whisper]"
 ## 사용법
 
 ```powershell
-smalltalk scan                                      # 녹음 폴더의 새 녹음을 모두 분석 (Windows 녹음기 폴더가 기본)
+smalltalk scan                                      # 녹음 폴더의 새 녹음을 모두 분석 (Windows 녹음기 폴더 `문서\소리 녹음`(영어 Windows는 `Sound recordings`)이 기본)
 smalltalk scan --kind measurement                   # 주간 측정용 독백
 smalltalk ingest 대화.m4a --partner ChatGPT        # 파일 하나만 전사, 분석, 저장
 smalltalk report 3                                  # 세션 3 보고서
