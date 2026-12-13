@@ -77,7 +77,7 @@ const ls={get(k,d){try{const v=localStorage.getItem("sf:"+k);return v==null?d:JS
 
 let SimliClient=null, client=null, track=null, stream=null, ac=null, an=null, buf=null, srcNode=null;
 // 입과 소리 맞추기: 원본 → 지연 → 게인 → 스피커
-let dly=null, gain=null, syncOn=false, syncBusy=false, syncErr=false, hbTimer=null, curDelay=0;
+let dly=null, gain=null, syncOn=false, syncBusy=false, syncErr=false, curDelay=0;
 let anS=null, bufS=null, simliStream=null, simliSrc=null;      // 얼굴 쪽 소리 (자동 맞춤 측정용, 재생 안 함)
 let rawQuietSince=0, rawOnset=0, sQuietSince=0, samples=[];
 let state="off", fails=0, lastVoice=0, voiceSince=0, usedSec=0, connecting=false;
@@ -199,21 +199,20 @@ async function applySync(){
    }
    if(ac.state==="suspended") await ac.resume();
    gain.gain.setTargetAtTime(1,ac.currentTime,0.02);   // 그다음 늦춘 소리를 켬
-   syncOn=true; hbTimer=setInterval(heartbeat,2000);
+   syncOn=true;
    msg("입과 소리 맞추기 켜짐: Claude 소리를 "+(curDelay/1000).toFixed(2)+"초 늦게 틀어요.");
   }else{
    gain.gain.setTargetAtTime(0,ac.currentTime,0.02);   // 늦춘 소리를 끄고
-   syncOn=false; clearInterval(hbTimer); hbTimer=null;
-   await postListen(true);                             // 원래 듣기를 켬
+   syncOn=false;
+   await postListen(true);                            // 원래 듣기를 켬
   }
  }finally{syncBusy=false}
 }
-async function heartbeat(){
- if(!syncOn) return;
+async function heartbeat(){                            // 창이 열려 있는 동안 늘 보냄 (끊기면 서버가 꺼짐)
  try{const r=await fetch("/heartbeat",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
   const j=await r.json();
   if(syncOn&&!j.listen_off){                           // 서버가 원래대로 돌려놨으면 다시 맞춤
-   gain.gain.value=0; syncOn=false; clearInterval(hbTimer); hbTimer=null; applySync();
+   gain.gain.value=0; syncOn=false; applySync();
   }
  }catch{}
 }
@@ -322,7 +321,7 @@ async function start(){
   syncErr=false; await applySync();
  }catch(e){msg("시작하지 못했어요: "+String(e.message||e).slice(0,200),true)}
 }
-refreshUsage(); setInterval(loop,20);   // 창을 내려도 돌도록 rAF 대신 타이머
+refreshUsage(); setInterval(loop,20); heartbeat(); setInterval(heartbeat,2000);   // 창을 내려도 돌도록 rAF 대신 타이머
 </script>
 </body>
 </html>
