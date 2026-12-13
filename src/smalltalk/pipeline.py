@@ -139,7 +139,7 @@ def analyze(conn: sqlite3.Connection, sid: int, cfg: Config) -> Analysis:
         m = result.metrics.to_dict()
         params = {"config": cfg.to_dict(), "pause_source": result.pause_source,
                   "clause_method": CLAUSE_METHOD, "syllable_method": "rules+overrides.v1",
-                  "speech_rate": "pruned syllables / learner speaking minutes"}
+                  "speech_rate": "pruned syllables / learner English speaking minutes"}
         cols = list(m.keys())
         conn.execute("DELETE FROM metric_snapshot WHERE session_id = ?", (sid,))
         conn.execute(
