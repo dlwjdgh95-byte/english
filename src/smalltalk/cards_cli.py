@@ -93,9 +93,10 @@ def _print_cards(rows, today_left: int) -> None:
         print(f"  단서: {r['cue_ko']}")
         print(f"  덩어리: {r['text']}")
         print(f"  예문: {r['example']}")
-        if r["step"] is not None:
-            nxt = f"다음 복습 {r['due_on']}" if r["due_on"] else "졸업"
-            print(f"  일정: {r['step']}단계, {nxt}, 누적 실패 {r['lapses']}회")
+        if r["status"] == "graduated":
+            print(f"  일정: 졸업, 누적 실패 {r['lapses']}회")
+        elif r["step"] is not None:
+            print(f"  일정: {r['step']}단계, 다음 복습 {r['due_on']}, 누적 실패 {r['lapses']}회")
 
 
 def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) -> int:

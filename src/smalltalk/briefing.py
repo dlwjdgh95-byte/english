@@ -166,6 +166,9 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
         out.append(line)
     elif nd:
         out.append(f"3. 다음 예정: {nd['date'][5:]} ({nd['count']}장).")
+    elif data["selected"]:
+        out.append("3. 다음 마지노선: 오늘 대상을 모두 복습하면 남은 카드가 없습니다."
+                   " 다음 날짜는 오늘 결과로 정해집니다 (review apply 뒤 today 로 확인).")
     else:
         out.append("3. 다음 마지노선: 없음.")
     # 4. 오늘 목표
