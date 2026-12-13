@@ -408,7 +408,9 @@ def plan_export(conn: sqlite3.Connection, today: date, cfg: Config, full: bool =
             lines.append(f"{_md(horizon)}까지 예정된 카드가 없습니다.")
         lines += [row(c, s) for c, s in shown]
         if active:
-            lines.append(f"이 목록은 {_md(through)} 예정분까지입니다. 그 뒤 예정 {rest}장은 생략"
+            after = (f"입니다. 그 뒤 예정 {rest}장은 생략" if rest
+                     else "이고, 그 뒤 예정 카드는 없습니다")
+            lines.append(f"이 목록은 {_md(through)} 예정분까지{after}"
                          f" (크기 한도로 뺀 카드 {len(cands) - k}장). 전체: {PLAN_FILE}")
         return "\n".join(lines + tail)
 

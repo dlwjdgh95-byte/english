@@ -160,6 +160,8 @@ def test_plan_export_rules_digest_and_markers(tmp_path):
     assert "이 목록은 12-17 예정분까지입니다. 그 뒤 예정 1장은 생략" in compact
     assert "크기 한도로 뺀 카드 0장" in compact
     assert "#2 | No way!" in briefing.plan_export(conn, D(2026, 12, 10), CFG, full=True)
+    assert ("이 목록은 12-24 예정분까지이고, 그 뒤 예정 카드는 없습니다 (크기 한도로 뺀 카드 0장)"
+            in briefing.plan_export(conn, D(2026, 12, 17), CFG))
 
 
 def _log(conn, cid, day, result, step, timing, elapsed, source="review", counted=1):
