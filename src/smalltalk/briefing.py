@@ -192,7 +192,8 @@ def rules_digest(rc: ReviewConfig) -> list[str]:
     back = rc.intervals_d[max(0, n - 2)]
     return [
         f"규칙: 간격 {ivl}일, 허용 지연 {tol}일. 예정일 = 마지막 복습일 + 간격. 마지노선 = 예정일 + 허용 지연.",
-        f"- 통과: 한 칸 위. 경과일이 다음 간격 이상이면 두 칸. {rc.intervals_d[-1]}일 단계 통과 = 졸업.",
+        f"- 통과: 언제나 한 칸 위 (늦게 통과해도 한 칸). {rc.intervals_d[-1]}일 단계 통과 = 졸업,"
+        f" 단 승인 뒤 그날까지 잡담에서 쓴 기록이 있어야 함. 없으면 {rc.intervals_d[-1]}일 단계 그대로.",
         "- 힌트: 같은 간격 다시. 실패: 1일 간격으로, 누적 실패 +1."
         f" 새 예정일 = 오늘 + 새 간격.",
         f"- 이른 복습: 경과일 < 간격×{rc.early_credit_ratio:g} 이면 기록만 (실패는 반영)."

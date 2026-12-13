@@ -160,7 +160,8 @@ def test_rule_error_found_by_replay_rolls_back(conn):
     """졸업 뒤 날짜의 일반 복습은 다시 계산하는 중에 걸린다."""
     cid = make_card(conn, "went for a walk", D(2026, 1, 1))
     steps = [R(cid, "2026-01-02"), R(cid, "2026-01-05"), R(cid, "2026-01-12"),
-             R(cid, "2026-01-26"), R(cid, "2026-02-25")]
+             R(cid, "2026-01-26"), R(cid, "2026-02-25"),
+             {"card": cid, "date": "2026-02-01", "source": "conversation"}]
     assert review.apply_reviews(conn, doc(*steps), D(2026, 3, 1), RC).ok
     assert card(conn, cid)["status"] == "graduated" and card(conn, cid)["due_on"] is None
     before = snapshot(conn)
@@ -260,3 +261,46 @@ def test_recompute_all_after_config_change(conn):
     assert review.recompute_all(conn, other) == 1
     assert card(conn, cid)["due_on"] == "2026-12-16"
     assert review.log_rows(conn, cid)[0]["scheduled_interval_d"] == 1
+
+
+LADDER = ["2026-01-02", "2026-01-05", "2026-01-12", "2026-01-26"]  # 30일 단계까지, 예정 2/25
+
+
+def test_30day_pass_without_conversation_held_with_wording(conn):
+    cid = make_card(conn, "went for a walk", D(2026, 1, 1))
+    assert review.apply_reviews(conn, doc(*[R(cid, d) for d in LADDER]), D(2026, 2, 1), RC).ok
+    res = review.apply_reviews(conn, doc(R(cid, "2026-02-25")), D(2026, 2, 25), RC)
+    assert res.ok, res.errors
+    c = card(conn, cid)
+    assert (c["status"], c["step"], c["due_on"]) == ("learning", 5, "2026-03-27")
+    assert "졸업 보류" in res.lines[0] and "잡담" in res.lines[0]
+
+
+def test_graduation_out_of_order_apply_equals_in_order(tmp_path):
+    """30일 단계 통과를 먼저 넣고, 그보다 이른 날짜의 대화 기록을 나중에 넣어도 졸업."""
+    conv = {"card": 1, "date": "2026-02-05", "source": "conversation"}  # 기록만
+    entries = [R(1, d) for d in LADDER] + [R(1, "2026-02-25"), conv]
+    a, b = connect(tmp_path / "a.db"), connect(tmp_path / "b.db")
+    for c in (a, b):
+        make_card(c, "went for a walk", D(2026, 1, 1))
+    assert review.apply_reviews(a, doc(*entries), D(2026, 3, 1), RC).ok
+    assert review.apply_reviews(b, doc(*entries[:-1]), D(2026, 3, 1), RC).ok
+    assert card(b, 1)["status"] == "learning"
+    assert review.apply_reviews(b, doc(conv), D(2026, 3, 1), RC).ok
+    qc = "SELECT status, step, due_on, last_reviewed_on, lapses FROM card"
+    assert tuple(a.execute(qc).fetchone()) == tuple(b.execute(qc).fetchone())
+    assert card(b, 1)["status"] == "graduated"
+    q = "SELECT reviewed_on, source, step_before, step_after, counted FROM review_log ORDER BY 1, 2"
+    assert [tuple(r) for r in a.execute(q)] == [tuple(r) for r in b.execute(q)]
+
+
+def test_conversation_after_graduation_is_log_only(conn):
+    cid = make_card(conn, "went for a walk", D(2026, 1, 1))
+    entries = [R(cid, d) for d in LADDER] + [R(cid, "2026-02-25"),
+                                             {"card": cid, "date": "2026-02-25", "source": "conversation"}]
+    assert review.apply_reviews(conn, doc(*entries), D(2026, 3, 1), RC).ok
+    assert card(conn, cid)["status"] == "graduated"  # 같은 날 복습 뒤 잡담 사용도 인정
+    res = review.apply_reviews(conn, doc({"card": cid, "date": "2026-03-01", "source": "conversation"}),
+                               D(2026, 3, 1), RC)
+    assert res.ok and "졸업 카드, 기록만" in res.lines[0]
+    assert card(conn, cid)["status"] == "graduated"

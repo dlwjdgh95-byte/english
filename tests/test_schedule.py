@@ -56,12 +56,60 @@ def test_accept_3day_card_passed_after_5_days_is_tolerated():
     assert o.state.step == 3 and o.state.due == D(2026, 12, 13)  # 7일 뒤
 
 
-def test_accept_3day_card_passed_after_8_days_deviates_and_jumps_two():
+def test_accept_3day_card_passed_after_8_days_deviates_and_moves_one_step():
     c = card_at_step(2, D(2026, 12, 1))
     o = S.apply_review(c, D(2026, 12, 9), "review", "pass", RC)
     assert o.timing == "deviated" and o.late_d == 5
     assert S.beyond_tolerance(o.late_d, o.tolerance_d) == 3
-    assert o.state.step == 4 and o.state.due == D(2026, 12, 23)  # 14일 뒤
+    assert o.state.step == 3 and o.state.due == D(2026, 12, 16)  # 한 칸만: 7일 뒤
+
+
+def ladder(approved=D(2026, 1, 1)):
+    """정시 통과 4번으로 30일 단계(5단계)까지: 1/2, 1/5, 1/12, 1/26. 30일 단계 예정 2/25."""
+    return [E(D(2026, 1, 2)), E(D(2026, 1, 5)), E(D(2026, 1, 12)), E(D(2026, 1, 26))]
+
+
+def test_accept_30day_pass_without_conversation_stays_at_last_step():
+    st = state_at(D(2026, 1, 1), *ladder(), E(D(2026, 2, 25)))
+    assert st.status == "learning" and st.step == 5
+    assert st.due == D(2026, 3, 27) and st.last_reviewed == D(2026, 2, 25)  # 30일 뒤 다시
+    _, outs = S.replay(D(2026, 1, 1), ladder() + [E(D(2026, 2, 25))], RC)
+    assert outs[-1][1].counted and outs[-1][1].step_before == 5 and outs[-1][1].step_after == 5
+
+
+def test_accept_30day_pass_with_conversation_graduates():
+    # 대화 기록이 이른 복습(기록만)이어도 졸업 조건은 채운다
+    st, outs = S.replay(D(2026, 1, 1), ladder() + [E(D(2026, 1, 3), "pass", "conversation"),
+                                                   E(D(2026, 2, 25))], RC)
+    conv = [o for e, o in outs if e.source == "conversation"][0]
+    assert not conv.counted
+    assert st.status == "graduated" and st.step == 6 and st.due is None
+
+
+def test_graduation_conversation_on_review_day_counts_and_later_does_not():
+    same = state_at(D(2026, 1, 1), *ladder(), E(D(2026, 2, 25)),
+                    E(D(2026, 2, 25), "pass", "conversation"))
+    assert same.status == "graduated"  # 같은 날 대화도 "그 복습일 이전 또는 당일"
+    later = state_at(D(2026, 1, 1), *ladder(), E(D(2026, 2, 25)),
+                     E(D(2026, 2, 26), "pass", "conversation"))
+    assert later.status == "learning" and later.step == 5 and later.due == D(2026, 3, 27)
+    # 그다음 30일 단계 통과는 졸업
+    again = state_at(D(2026, 1, 1), *ladder(), E(D(2026, 2, 25)),
+                     E(D(2026, 2, 26), "pass", "conversation"), E(D(2026, 3, 27)))
+    assert again.status == "graduated"
+
+
+def test_graduation_conversation_itself_counted_as_last_step_pass():
+    st, outs = S.replay(D(2026, 1, 1), ladder() + [E(D(2026, 2, 20), "pass", "conversation")], RC)
+    o = outs[-1][1]
+    assert o.counted and o.step_before == 5 and st.status == "graduated"  # 경과 25일 >= 15일
+
+
+def test_graduation_is_order_independent():
+    entries = ladder() + [E(D(2026, 2, 25)), E(D(2026, 1, 20), "pass", "conversation")]
+    a, _ = S.replay(D(2026, 1, 1), entries, RC)
+    b, _ = S.replay(D(2026, 1, 1), list(reversed(entries)), RC)
+    assert a == b and a.status == "graduated"
 
 
 def test_accept_7day_card_used_in_conversation_after_2_days_is_log_only():
@@ -106,10 +154,12 @@ def test_accept_out_of_order_equals_in_order():
 
 # ---------- 그 밖의 규칙 ----------
 
-def test_pass_jumps_two_only_when_elapsed_reaches_next_interval():
-    c = card_at_step(2, D(2026, 12, 1))
-    assert S.apply_review(c, D(2026, 12, 7), "review", "pass", RC).state.step == 3  # 6 < 7
-    assert S.apply_review(c, D(2026, 12, 8), "review", "pass", RC).state.step == 4  # 7 >= 7
+def test_pass_always_moves_exactly_one_step():
+    for step in (1, 2, 3, 4):
+        c = card_at_step(step, D(2026, 12, 1))
+        for days in (RC.intervals_d[step - 1], 7, 40, 100):
+            o = S.apply_review(c, D(2026, 12, 1) + timedelta(days=days), "review", "pass", RC)
+            assert o.state.step == step + 1, (step, days)
 
 
 def test_early_rule_boundaries():
@@ -136,7 +186,7 @@ def test_hint_keeps_step():
 
 def test_graduation_and_spot_check():
     c = card_at_step(5, D(2026, 12, 1))
-    g = S.apply_review(c, D(2026, 12, 31), "review", "pass", RC).state
+    g = S.apply_review(c, D(2026, 12, 31), "review", "pass", RC, used_in_conversation=True).state
     assert g.status == "graduated" and g.due is None and g.step == 6
     with pytest.raises(S.ScheduleError):
         S.apply_review(g, D(2027, 1, 5), "review", "pass", RC)
@@ -144,6 +194,8 @@ def test_graduation_and_spot_check():
         S.apply_review(c, D(2027, 1, 5), "spot_check", "pass", RC)
     ok = S.apply_review(g, D(2027, 2, 1), "spot_check", "pass", RC)
     assert ok.state.status == "graduated" and ok.counted and ok.timing is None
+    conv = S.apply_review(g, D(2027, 1, 5), "conversation", "pass", RC)
+    assert conv.state == g and not conv.counted  # 졸업 뒤 잡담 사용은 기록만
     hint = S.apply_review(g, D(2027, 2, 1), "spot_check", "hint", RC)
     assert hint.state == g and not hint.counted
     bad = S.apply_review(g, D(2027, 2, 1), "spot_check", "fail", RC)
@@ -151,9 +203,10 @@ def test_graduation_and_spot_check():
     assert bad.state.due == D(2027, 2, 15) and bad.state.lapses == 1
 
 
-def test_step4_pass_with_30_days_elapsed_graduates():
+def test_step4_pass_with_30_days_elapsed_only_reaches_30day_step():
     c = card_at_step(4, D(2026, 12, 1))
-    assert S.apply_review(c, D(2026, 12, 31), "review", "pass", RC).state.status == "graduated"
+    st = S.apply_review(c, D(2026, 12, 31), "review", "pass", RC, used_in_conversation=True).state
+    assert st.status == "learning" and st.step == 5 and st.due == D(2027, 1, 30)
 
 
 def test_conversation_must_be_pass_and_replay_rejects_bad_dates():

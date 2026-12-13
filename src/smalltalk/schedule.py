@@ -109,8 +109,12 @@ def check_config(cfg: ReviewConfig) -> None:
 # ---------- 한 번의 복습 ----------
 
 def apply_review(state: CardState, day: date, source: str, result: str,
-                 cfg: ReviewConfig) -> Outcome:
-    """복습 하나를 적용한 결과. 규칙 위반이면 ScheduleError."""
+                 cfg: ReviewConfig, used_in_conversation: bool = False) -> Outcome:
+    """복습 하나를 적용한 결과. 규칙 위반이면 ScheduleError.
+
+    used_in_conversation: 승인일부터 이 복습일까지(당일 포함) 잡담에서 쓴 기록이 있는가.
+    마지막 단계 통과를 졸업으로 인정할지 정한다 (설계 4-1). 대화 기록 자신은 늘 해당한다.
+    """
     if source not in SOURCES:
         raise ScheduleError(f"출처는 {', '.join(SOURCES)} 중 하나입니다")
     if result not in RESULTS:
@@ -123,8 +127,12 @@ def apply_review(state: CardState, day: date, source: str, result: str,
     elapsed = (day - state.anchor).days
 
     if state.graduated:
+        if source == "conversation":  # 졸업 뒤 잡담에서 쓴 것은 기록만
+            return Outcome(day, source, result, state.step, state.step, None, None, None,
+                           elapsed, None, None, False, state)
         if source != "spot_check":
-            raise ScheduleError("졸업한 카드는 spot_check 로만 기록합니다")
+            raise ScheduleError("졸업한 카드의 복습은 spot_check 로 기록합니다"
+                                " (잡담에서 쓴 것은 conversation)")
         new = state
         counted = result != "hint"  # 힌트는 변화 없음
         if result == "pass":
@@ -155,10 +163,10 @@ def apply_review(state: CardState, day: date, source: str, result: str,
         step, lapses = 1, state.lapses + 1
     elif result == "hint":
         step, lapses = state.step, state.lapses
-    else:
+    else:  # 통과는 늦게 했더라도 언제나 한 칸 (설계 4-2)
         step, lapses = state.step + 1, state.lapses
-        if step <= n and elapsed >= interval(cfg, step):  # 다음 간격만큼 버텼으면 두 칸
-            step += 1
+        if step > n and not (used_in_conversation or source == "conversation"):
+            step = n  # 졸업 보류: 잡담에서 쓴 기록이 없으면 마지막 간격으로 다시
     if step > n:
         new = CardState(n + 1, None, day, lapses, "graduated", state.approved_on)
     else:
@@ -173,12 +181,17 @@ def sort_entries(entries: Iterable[Entry]) -> list[Entry]:
 
 def replay(approved_on: date, entries: Sequence[Entry], cfg: ReviewConfig
            ) -> tuple[CardState, list[tuple[Entry, Outcome]]]:
-    """승인 상태에서 기록을 (날짜, 출처) 순서로 다시 적용한다. 넣은 순서와 무관하게 같은 결과."""
+    """승인 상태에서 기록을 (날짜, 출처) 순서로 다시 적용한다. 넣은 순서와 무관하게 같은 결과.
+
+    졸업 조건(잡담 사용)은 기록 전체에서 "그 복습일 당일까지의 대화 기록"으로 본다.
+    """
     state = initial_state(approved_on)
     outs = []
+    conv_days = sorted(e.day for e in entries if e.source == "conversation")
     for e in sort_entries(entries):
+        used = bool(conv_days) and approved_on <= conv_days[0] <= e.day
         try:
-            o = apply_review(state, e.day, e.source, e.result, cfg)
+            o = apply_review(state, e.day, e.source, e.result, cfg, used)
         except ScheduleError as err:
             raise ScheduleError(f"{e.day} {e.source}: {err}") from None
         outs.append((e, o))

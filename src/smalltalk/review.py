@@ -306,6 +306,8 @@ def _entry_line(conn, cid: int, day: date, source: str, mark: str, cfg: ReviewCo
 def describe_row(r: sqlite3.Row, conn: sqlite3.Connection, cfg: ReviewConfig) -> str:
     """기록 한 줄의 일정 변화 설명."""
     if r["timing"] is None and r["step_before"] is not None and r["step_before"] > S.n_steps(cfg):
+        if r["source"] == "conversation":
+            return "졸업 카드, 기록만"
         if not r["counted"]:
             return "졸업 유지 (힌트는 변화 없음)"
         if r["result"] == "pass":
@@ -318,8 +320,12 @@ def describe_row(r: sqlite3.Row, conn: sqlite3.Connection, cfg: ReviewConfig) ->
         return (f"기록만, 일정 그대로 ({timing}: 경과 {r['elapsed_d']}일 <"
                 f" {r['scheduled_interval_d']}일 간격의 {cfg.early_credit_ratio:g})")
     after = step_label(r["step_after"], cfg)
-    if r["step_after"] is not None and r["step_after"] > S.n_steps(cfg):
+    n = S.n_steps(cfg)
+    held = (r["result"] == "pass" and r["step_before"] == n and r["step_after"] == n)
+    if r["step_after"] is not None and r["step_after"] > n:
         nxt = "졸업"
+    elif held:
+        nxt = f"{after} 간격 유지 (졸업 보류: 잡담에서 쓴 기록 없음)"
     else:
         nxt = f"{after} 간격"
     extra = ""
