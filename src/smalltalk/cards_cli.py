@@ -12,7 +12,8 @@ from . import cards
 from .config import Config
 
 REPORT_STEPS = ('진행 순서: 뜻 확인 → "다시 말해 보세요" → 그다음에 자연스러운 표현 → 덩어리와 카드 초안\n'
-                "(다시 말하기 기록이 없는 항목에는 교정문을 저장할 수 없습니다)")
+                "(다시 말하기 기록이 없는 항목에는 교정문을 저장할 수 없습니다."
+                " 내 문장 항목은 다시 말하기가 선택이고 다듬은 문장이 필요합니다)")
 SOURCE_LABEL = {"audio": "녹음", "chat": "채팅", "manual": "직접"}
 DATE_HELP = ("이 명령의 '오늘' YYYY-MM-DD (기본: 오늘). 아침에 말로 승인한 카드를 나중에 넣을 때."
              " 승인일·고른 날짜와 하루 상한을 이 날짜로 계산합니다")
@@ -80,6 +81,8 @@ def _print_items(rows) -> None:
     print(REPORT_STEPS)
     for r in rows:
         where = SOURCE_LABEL[r["source"]]
+        if r["kind"] == "own":
+            where = f"{cards.KIND_KO['own']}, {where}"
         if r["session_id"]:
             where += f", 세션 {r['session_id']}"
         print(f"\n#{r['id']}  [{where}, {r['said_on']}]  상태: {r['status']}")
@@ -93,6 +96,8 @@ def _print_cards(rows, today_left: int) -> None:
     print(f"카드 {len(rows)}장  (오늘 승인 가능 {today_left}장)")
     for r in rows:
         src = f"  출처 #{r['source_item_id']}" if r["source_item_id"] else ""
+        if r["item_kind"] == "own":
+            src += f"  {cards.KIND_KO['own']}"
         print(f"카드 #{r['id']}  [{r['kind']}] {r['status']}{src}")
         print(f"  단서: {r['cue_ko']}")
         print(f"  덩어리: {r['text']}")
@@ -129,6 +134,9 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                 or "없음"))
             print("진행 중인 막힌 문장: " + (", ".join(f"#{i}" for i in s["open_items"]) or "없음"))
             print("카드 초안: " + (", ".join(f"#{i}" for i in s["draft_cards"]) or "없음"))
+            if s["own_draft_cards"]:
+                print("  내 문장 카드 " + ", ".join(f"#{i}" for i in s["own_draft_cards"])
+                      + " 을 먼저 승인하세요 (위 목록도 내 문장 먼저)")
             print(f"오늘 복습: {s['due_reviews']}장"
                   + (f" (한 세션 {cfg.review.max_reviews_per_session}장 초과, 새 카드 0장)"
                      if s['due_reviews'] > cfg.review.max_reviews_per_session else "")
@@ -190,7 +198,8 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             if args.stuck_cmd == "show":
                 rows = cards.item_rows(conn, args.item or None)
                 if args.json:
-                    print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2))
+                    print(json.dumps([dict(r, kind_ko=cards.KIND_KO[r["kind"]]) for r in rows],
+                                     ensure_ascii=False, indent=2))
                 elif rows:
                     _print_items(rows)
                 else:
@@ -232,7 +241,8 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             if args.card_cmd == "list":
                 rows = cards.card_rows(conn, args.status)
                 if args.json:
-                    print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2))
+                    print(json.dumps([dict(r, kind_ko=cards.KIND_KO[r["item_kind"]]) for r in rows],
+                                     ensure_ascii=False, indent=2))
                 else:
                     _print_cards(rows, cards.remaining_new_cards(conn, today, cc, cfg.review))
                 return 0

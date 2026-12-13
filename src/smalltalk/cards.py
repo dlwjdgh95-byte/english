@@ -17,7 +17,9 @@ from .config import CardsConfig, ReviewConfig
 from .report import render_utterance
 
 ITEM_KEYS = {"item", "new", "intended_meaning_ko", "retry", "corrected_text", "note", "chunks"}
-NEW_KEYS = {"source", "original_text", "said_on", "session"}
+NEW_KEYS = {"source", "original_text", "said_on", "session", "kind"}
+ITEM_KINDS = ("stuck", "own")  # 막힌 문장, 내 문장 (설계 11장)
+KIND_KO = {"stuck": "막힌 문장", "own": "내 문장"}
 RETRY_KEYS = {"text", "gave_up"}
 CHUNK_KEYS = {"text", "kind", "example", "cue_ko"}
 CARD_KEYS = {"card", "cue_ko", "text", "example", "kind"}
@@ -238,6 +240,10 @@ def apply_doc(conn: sqlite3.Connection, doc: Any, today: date, cfg: CardsConfig,
             if not isinstance(it, dict):
                 errors.append(f"{path}: 객체여야 합니다")
                 continue
+            if "kind" in it:
+                errors.append(f"{path}.kind: 종류(kind)는 new 안에만 씁니다."
+                              " 이미 있는 항목의 종류는 바꿀 수 없습니다")
+                it = {k: v for k, v in it.items() if k != "kind"}
             _unknown(it, ITEM_KEYS, path, errors)
             if ("item" in it) == ("new" in it):
                 errors.append(f"{path}: item 또는 new 중 하나만 있어야 합니다")
@@ -251,20 +257,30 @@ def apply_doc(conn: sqlite3.Connection, doc: Any, today: date, cfg: CardsConfig,
                 if not (nw.get("original_text") or "").strip():
                     errors.append(f"{path}.new.original_text: 필요합니다")
                     continue
-                dup = conn.execute("SELECT id FROM stuck_item WHERE source = ? AND original_text = ?"
+                kind = nw.get("kind", "stuck")
+                if kind not in ITEM_KINDS:
+                    errors.append(f"{path}.new.kind: stuck(막힌 문장) 또는 own(내 문장) 입니다")
+                    continue
+                dup = conn.execute("SELECT id, kind FROM stuck_item WHERE source = ? AND original_text = ?"
                                    " AND said_on = ?", (nw["source"], nw["original_text"].strip(),
                                                         nw.get("said_on", today.isoformat()))).fetchone()
                 if dup:
+                    if dup["kind"] != kind:
+                        errors.append(f"{path}.new.kind: #{dup['id']} 은 이미 {KIND_KO[dup['kind']]}"
+                                      f"({dup['kind']}) 항목입니다. 종류는 바꿀 수 없습니다")
+                        continue
                     item_id = dup["id"]
                 else:
                     new_count += 1
                     cur = conn.execute(
-                        "INSERT INTO stuck_item (source, session_id, said_on, selected_on, original_text)"
-                        " VALUES (?,?,?,?,?)", (nw["source"], nw.get("session"),
-                                                 nw.get("said_on", today.isoformat()),
-                                                 today.isoformat(), nw["original_text"].strip()))
+                        "INSERT INTO stuck_item (source, session_id, said_on, selected_on, original_text,"
+                        " kind) VALUES (?,?,?,?,?,?)", (nw["source"], nw.get("session"),
+                                                         nw.get("said_on", today.isoformat()),
+                                                         today.isoformat(), nw["original_text"].strip(),
+                                                         kind))
                     item_id = cur.lastrowid
-                lines.append(f"#{item_id} 새 항목({nw['source']})")
+                label = f"{nw['source']}, 내 문장" if kind == "own" else nw["source"]
+                lines.append(f"#{item_id} 새 항목({label})")
             else:
                 item_id = it["item"]
                 lines.append(f"#{item_id}")
@@ -287,7 +303,12 @@ def apply_doc(conn: sqlite3.Connection, doc: Any, today: date, cfg: CardsConfig,
                 else:
                     errors.append(f"{path}.retry: text 또는 gave_up 이 필요합니다")
             corrected = it.get("corrected_text", row["corrected_text"])
-            if corrected and outcome is None:
+            own = row["kind"] == "own"
+            if own and not (corrected or "").strip():
+                errors.append(f"{path}.corrected_text: 내 문장(own)은 교정문(다듬은 문장)이"
+                              " 필요합니다")
+                continue
+            if corrected and outcome is None and not own:  # 내 문장은 다시 말하기가 선택 (설계 11장)
                 errors.append(f"{path}.corrected_text: 다시 말하기 기록이 없습니다."
                               " retry.text 또는 retry.gave_up 을 먼저 넣으세요.")
                 continue
@@ -356,11 +377,18 @@ def apply_doc(conn: sqlite3.Connection, doc: Any, today: date, cfg: CardsConfig,
 # ---------- 사람 확인 2: 카드 승인 ----------
 
 def card_rows(conn: sqlite3.Connection, status: str = "draft") -> list[sqlite3.Row]:
+    """카드와 덩어리. item_kind: 출처 항목의 종류 (출처가 없으면 stuck).
+
+    초안은 내 문장 먼저, 그다음 번호 순 (설계 11장: 내 문장을 먼저 승인).
+    """
     where = "" if status == "all" else "WHERE k.status = ?"
     args = () if status == "all" else (status,)
+    order = "(COALESCE(i.kind, 'stuck') = 'own') DESC, k.id" if status == "draft" else "k.id"
     return conn.execute(
-        "SELECT k.*, c.text, c.kind, c.example, c.source_item_id FROM card k"
-        f" JOIN chunk c ON c.id = k.chunk_id {where} ORDER BY k.id", args).fetchall()
+        "SELECT k.*, c.text, c.kind, c.example, c.source_item_id,"
+        " COALESCE(i.kind, 'stuck') AS item_kind FROM card k"
+        " JOIN chunk c ON c.id = k.chunk_id LEFT JOIN stuck_item i ON i.id = c.source_item_id"
+        f" {where} ORDER BY {order}", args).fetchall()
 
 
 def approve_cards(conn: sqlite3.Connection, ids: list[int], today: date,
@@ -463,11 +491,13 @@ def status_summary(conn: sqlite3.Connection, today: date, cfg: CardsConfig,
         " WHERE s.kind IN ('ai','human') AND NOT EXISTS"
         " (SELECT 1 FROM stuck_item i WHERE i.session_id = s.id)"
         " GROUP BY s.id ORDER BY s.started_at").fetchall()
+    drafts = card_rows(conn, "draft")
     return {
         "today": today.isoformat(),
         "unpicked_sessions": [dict(r) for r in unpicked],
         "open_items": [r["id"] for r in item_rows(conn)],
-        "draft_cards": [r["id"] for r in card_rows(conn, "draft")],
+        "draft_cards": [r["id"] for r in drafts],
+        "own_draft_cards": [r["id"] for r in drafts if r["item_kind"] == "own"],
         "remaining_select": cfg.max_selected_per_day - selected_today(conn, today),
         "remaining_new_cards": remaining_new_cards(conn, today, cfg, rcfg),
         "due_reviews": review.due_count(conn, today),

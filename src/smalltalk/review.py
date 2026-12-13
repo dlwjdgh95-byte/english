@@ -46,9 +46,11 @@ def state_from_row(r: sqlite3.Row) -> S.CardState:
 
 
 def active_cards(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """승인된 카드(새 카드, 진행 중, 졸업) + 덩어리."""
+    """승인된 카드(새 카드, 진행 중, 졸업) + 덩어리. item_kind: 출처 항목 종류 (stuck, own)."""
     return conn.execute(
-        "SELECT k.*, c.text, c.kind FROM card k JOIN chunk c ON c.id = k.chunk_id"
+        "SELECT k.*, c.text, c.kind, c.example, COALESCE(i.kind, 'stuck') AS item_kind"
+        " FROM card k JOIN chunk c ON c.id = k.chunk_id"
+        " LEFT JOIN stuck_item i ON i.id = c.source_item_id"
         " WHERE k.status IN ('new','learning','graduated') AND k.step IS NOT NULL"
         " ORDER BY k.id").fetchall()
 

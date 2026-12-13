@@ -71,7 +71,7 @@ smalltalk card approve 21 --date 2026-12-14   # 아침에 말로 승인한 카�
 smalltalk chunks export                       # 최근 승인한 덩어리를 잡담 상대 기억용 블록으로 출력
 ```
 
-- **prompt 먼저**: 다시 말하기 기록(`retry.text` 또는 `retry.gave_up`)이 없는 문장에는 교정문을 저장할 수 없습니다.
+- **prompt 먼저**: 다시 말하기 기록(`retry.text` 또는 `retry.gave_up`)이 없는 문장에는 교정문을 저장할 수 없습니다(내 문장 `"kind": "own"` 은 예외, 아래).
 - 덩어리 슬롯은 `___` 로 씁니다(`I've been meaning to ___`, `I ended up ___ing`). 예문이 덩어리 형태와 맞아야 하고, 단서는 한국어 상황으로 쓰며 덩어리 단어가 들어가면 안 됩니다.
 - `apply` 는 문서 전체를 한 번에 저장하고, 오류가 하나라도 있으면 아무것도 저장하지 않습니다. 같은 문서를 다시 넣어도 결과가 같습니다.
 - 한글이 든 값은 명령 인자가 아니라 JSON 파일이나 클립보드로 넣습니다(PowerShell 에서 한글이 깨지는 문제 방지).
@@ -91,6 +91,26 @@ smalltalk chunks export                       # 최근 승인한 덩어리를 �
 ```
 
 녹음이 없는 대화의 문장은 `"new": {"source": "chat", "original_text": "..."}` 로 넣습니다.
+
+### 내 문장: 내가 한 말을 다듬어 카드로 넣기
+
+막힌 문장 후보에 없더라도, 대화나 연습에서 실제로 한 말을 다듬어 카드로 넣을 수 있습니다(설계 문서 11장). `new` 안에 `"kind": "own"` 을 씁니다(기본은 `"stuck"`, 막힌 문장).
+
+```json
+{"version": 1, "items": [{
+  "new": {"source": "chat", "kind": "own",
+          "original_text": "Eventually my dad came to the wedding"},
+  "corrected_text": "Eventually, my dad made it to the wedding.",
+  "chunks": [{"text": "made it to ___", "kind": "sentence_frame",
+              "example": "Eventually, my dad made it to the wedding.",
+              "cue_ko": "우여곡절 끝에 결국 어딘가에 참석했다고 말할 때"}]}]}
+```
+
+- `original_text` 는 내가 한 말, `corrected_text` 는 다듬은 문장이고 **둘 다 필요**합니다. `source` 는 `chat` 또는 `manual` 만 됩니다(녹음 항목이나 이미 있는 `"item": 번호` 를 내 문장으로 바꿀 수는 없습니다). 같은 문장을 다시 넣을 때 종류가 다르면 오류입니다.
+- **다시 말하기는 선택**입니다. 이미 스스로 말한 것이 시도이기 때문입니다. 그래도 코디네이터는 가능하면 다듬은 문장을 보여 주기 전에 "더 자연스럽게 다시 말해 볼래요?"를 먼저 묻고, 그랬다면 `retry` 를 함께 넣습니다(없으면 비워 둡니다).
+- 카드는 **문장 전체가 아니라 그 안의 덩어리**(2~8단어, 문장당 2개까지)로 만들고, 다듬은 문장을 예문으로 씁니다. 덩어리·예문·단서 검사는 막힌 문장과 같습니다. 가능하면 슬롯형(`made it to ___`)으로 자릅니다.
+- 하루 상한은 막힌 문장과 **합쳐서** 셉니다(고르기 5개, 새 카드 3장, 밀린 복습 제한 그대로). 둘 다 있으면 **내 문장을 먼저** 승인합니다: `status` 와 `card list` 는 내 문장 초안을 먼저 보여 줍니다.
+- 복습할 때는 덩어리를 채점한 뒤 내 문장 전체를 한 번 소리 내어 말합니다. `card list`, `stuck show`, `today`, `plan export` 에 `내 문장` 으로 표시하고, `plan export --full` 은 내 문장 카드 줄 끝에 다듬은 문장을 붙입니다(축약본은 표시만). `week` 는 막힌 문장과 내 문장 카드의 통과율을 따로 보여 줍니다.
 
 ## 3단계: 매일 복습 일정과 기록
 
