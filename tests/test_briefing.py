@@ -17,7 +17,7 @@ def test_empty_db_today_plan_week(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
     conn = connect(tmp_path / "a.db")
     t = briefing.today_data(conn, D(2026, 12, 14), CFG)
-    assert t["due_total"] == 0 and t["deadline"] is None and t["new_card_allowance"] == 3
+    assert t["due_total"] == 0 and t["deadline"] is None and t["new_card_allowance"] == 5
     text = briefing.today_text(t, CFG)
     assert "아직 세션 기록이 없습니다" in text and "승인한 카드가 없습니다" in text
     plan = briefing.plan_export(conn, D(2026, 12, 14), CFG)
@@ -128,7 +128,7 @@ def test_plan_export_full_lists_every_active_card_untruncated(tmp_path):
     conn.commit()
     plan = briefing.plan_export(conn, D(2026, 12, 12), CFG, full=True)
     assert len(plan.encode("utf-8")) > briefing.PLAN_MAX_BYTES  # 크기 한도 없음
-    assert "전체 목록" in plan and "english/review-plan.md" in plan and "생략" not in plan
+    assert "전체 목록" in plan and "파일 review-plan.md 용" in plan and "생략" not in plan
     rows = plan_rows(plan)
     assert len(rows) == 80
     keys = [(l.split(" | ")[5], int(l.split(" | ")[0][1:])) for l in rows]
@@ -286,7 +286,7 @@ def test_today_spoken_summary_and_chat_targets(tmp_path):
                     "(다른 이탈 1장).")
     assert s[3] == "오늘 대상을 모두 하면 남는 마지노선은 없습니다."
     assert s[4] == ("오늘 목표는 복습 4장, 잡담에서 'I ended up ___ing', 'it depends on ___',"
-                    " 'No way!' 쓰기, 새 카드는 평소 2장, 최대 3장입니다.")
+                    " 'No way!' 쓰기, 새 카드는 보통 1~3장, 최대 5장입니다.")
     text = briefing.today_text(t, CFG)
     lines = text.splitlines()
     assert lines[1] == "말로 읽을 요약: " + " ".join(s)
@@ -313,7 +313,7 @@ def test_today_summary_wording_variants(tmp_path):
     conn = connect(tmp_path / "a.db")
     t = briefing.today_data(conn, D(2026, 12, 14), CFG)
     assert t["summary"][0] == "아직 세션 기록이 없습니다."
-    assert t["summary"][-1].endswith("새 카드는 평소 2장, 최대 3장입니다.")
+    assert t["summary"][-1].endswith("새 카드는 보통 1~3장, 최대 5장입니다.")
     for i in range(11):
         make_card(conn, f"chunk number {i}", D(2026, 12, 1) + timedelta(days=i % 4))
     t = briefing.today_data(conn, D(2026, 12, 10), CFG)
@@ -324,3 +324,8 @@ def test_today_summary_wording_variants(tmp_path):
     conn2 = connect(tmp_path / "b.db")
     t = briefing.today_data(conn2, D(2026, 12, 14), cfg)
     assert t["summary"][-1].endswith("새 카드는 최대 1장입니다.")
+    cfg = Config()
+    cfg.cards.usual_new_per_day = 1
+    t = briefing.today_data(conn2, D(2026, 12, 14), cfg)
+    assert t["summary"][-1].endswith("새 카드는 보통 1장, 최대 5장입니다.")
+    assert "새 카드 보통 1장, 오늘 5장까지" in briefing.today_text(t, cfg)

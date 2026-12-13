@@ -160,7 +160,8 @@ def test_own_chunk_validation_unchanged(conn):
     assert conn.execute("SELECT COUNT(*) FROM stuck_item").fetchone()[0] == 0
 
 
-def test_shared_daily_limits(conn):
+def test_shared_daily_limits(conn, monkeypatch):
+    monkeypatch.setattr(CC, "max_new_per_day", 3)  # 상한 검사용 (기본은 5)
     items = [stuck_item_doc(i) for i in range(3)]
     items += [own_item(original=f"my dad came {i}", corrected=f"My dad made it to party {i}.",
                        chunks=[] if i else None) for i in range(2)]

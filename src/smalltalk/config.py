@@ -69,8 +69,8 @@ class MetricsConfig:
 @dataclass
 class CardsConfig:
     max_selected_per_day: int = 5
-    max_new_per_day: int = 3  # 설계 4-4: 하루 5장 → 3장 (복습 8장 한도에 맞춘 지속 가능 속도)
-    usual_new_per_day: int = 2  # 평소 권장 장수. 브리핑 문구용이고 상한은 max_new_per_day
+    max_new_per_day: int = 5  # 설계 4-4: 보통 1~3장, 녹음을 정리하는 날 최대 5장
+    usual_new_per_day: int = 3  # 보통 범위의 위쪽 (1~이 값). 브리핑 문구용이고 상한은 max_new_per_day
     max_chunks_per_item: int = 2
     chunk_max_words: int = 8
     export_days: int = 14
@@ -97,6 +97,11 @@ class ReviewConfig:
 
 
 @dataclass
+class SyncConfig:
+    backup_dir: str = ""  # 빈 값 = <데이터 폴더>/backup
+
+
+@dataclass
 class Config:
     transcribe: TranscribeConfig = field(default_factory=TranscribeConfig)
     segment: SegmentConfig = field(default_factory=SegmentConfig)
@@ -105,6 +110,7 @@ class Config:
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     cards: CardsConfig = field(default_factory=CardsConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
+    sync: SyncConfig = field(default_factory=SyncConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

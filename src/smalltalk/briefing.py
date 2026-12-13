@@ -157,6 +157,10 @@ def _ko_days(days: list[str]) -> str:
     return ", ".join(_ko_md(d) for d in ds)
 
 
+def _usual(usual: int) -> str:
+    return "보통 1장" if usual <= 1 else f"보통 1~{usual}장"
+
+
 def _new_card_phrase(data: dict, cfg: Config) -> str:
     n, usual = data["new_card_allowance"], data["usual_new_per_day"]
     if n == 0:
@@ -164,7 +168,7 @@ def _new_card_phrase(data: dict, cfg: Config) -> str:
             return f"새 카드는 0장(복습이 {cfg.review.max_reviews_per_session}장을 넘음)"
         return "새 카드는 0장(오늘 상한을 채움)"
     if n > usual:
-        return f"새 카드는 평소 {usual}장, 최대 {n}장"
+        return f"새 카드는 {_usual(usual)}, 최대 {n}장"
     return f"새 카드는 최대 {n}장"
 
 
@@ -309,7 +313,7 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
         goal += ", 잡담에서 " + ", ".join(
             f"'{t['text']}'" + ("" if t["from"] == "today" else f" (예정 {t['due_on'][5:]})")
             for t in data["chat_targets"]) + " 쓰기 (잡담에서 아직 안 쓴 카드 먼저)"
-    goal += f", 새 카드 평소 {data['usual_new_per_day']}장, 오늘 {data['new_card_allowance']}장까지"
+    goal += f", 새 카드 {_usual(data['usual_new_per_day'])}, 오늘 {data['new_card_allowance']}장까지"
     if data["new_card_blocked_by_backlog"]:
         goal += f" (복습이 {rc.max_reviews_per_session}장을 넘어 새 카드 없음)"
     out.append(goal + ".")
@@ -319,7 +323,7 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
 
 # ---------- plan export ----------
 
-PLAN_FILE = "english/review-plan.md"
+PLAN_FILE = "review-plan.md"
 RESULT_FORMAT = "날짜 | #카드번호 | 통과·힌트·실패 | 복습·대화"
 
 
@@ -354,7 +358,7 @@ def rules_digest(rc: ReviewConfig) -> list[str]:
 def plan_export(conn: sqlite3.Connection, today: date, cfg: Config, full: bool = False) -> str:
     """계획 블록 (설계 7-1, 7-2).
 
-    full: 진행 중인 카드 전체, 예정일·번호 순, 크기 한도 없음 (프로젝트 파일 english/review-plan.md 용).
+    full: 진행 중인 카드 전체, 예정일·번호 순, 크기 한도 없음 (프로젝트 파일 review-plan.md 용).
     기본: 기억용 축약본. 밀린 카드와 plan_days 일 뒤까지 예정, 예정일·번호 순, 4KB 이내.
     잘리면 "몇 월 며칠 예정분까지 빠짐없음"과 크기 한도로 뺀 장수를 적는다.
     """
