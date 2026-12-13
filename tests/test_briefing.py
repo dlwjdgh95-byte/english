@@ -73,7 +73,7 @@ def test_today_selection_cap_and_new_card_throttle(tmp_path):
     assert min(lates[c] for c in t["selected"]) >= max(lates[c] for c in t["carried_over"])
     assert len(t["use_in_chat"]) == 3
     text = briefing.today_text(t, CFG)
-    assert "3장은 다음 세션으로 미룹니다" in text and "새 카드 0장까지" in text
+    assert "3장은 다음 세션으로 미룹니다" in text and "오늘 0장까지" in text
     assert text.count("[미룸]") == 3
 
 
@@ -198,3 +198,72 @@ def test_problem_cards_in_week_and_today(tmp_path):
     text = briefing.today_text(t, CFG)
     line = [l for l in text.splitlines() if "#1 went for a walk" in l][0]
     assert "[문제 카드: 힌트 3번 연속]" in line
+
+
+def _sentences(text):
+    return [s for s in text.replace("다. ", "다.\n").splitlines() if s.strip()]
+
+
+def test_today_spoken_summary_and_chat_targets(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    a = make_card(conn, "went for a walk", D(2026, 12, 13))
+    b = make_card(conn, "it depends on ___", D(2026, 12, 13))
+    c = make_card(conn, "I ended up ___ing", D(2026, 12, 13))
+    d = make_card(conn, "No way!", D(2026, 12, 16))
+    assert review.apply_reviews(conn, doc(R(a, "2026-12-14"), R(c, "2026-12-14"),
+                                          {"card": a, "date": "2026-12-14", "source": "conversation"}),
+                                D(2026, 12, 14), RC).ok
+    # a, c: 3일 간격 예정 12/17 (허용 지연). b: 1일, 예정 12/14 → 마지노선 4일 초과. d: 1일, 1일 초과
+    t = briefing.today_data(conn, D(2026, 12, 19), CFG)
+    assert t["due_counts"] == {"on_time": 0, "tolerated": 2, "deviated": 2}
+    # 잡담 목표: 아직 잡담에서 안 쓴 카드 먼저, 그다음 긴 간격 (a 는 이미 씀)
+    assert [x["card"] for x in t["chat_targets"]] == [c, b, d]
+    assert t["use_in_chat"] == ["I ended up ___ing", "it depends on ___", "No way!"]
+    s = t["summary"]
+    assert 1 <= len(s) <= 5 and all(x.endswith(".") for x in s)
+    assert s[0] == "마지막 세션은 12월 14일, 5일 전이고 빠진 날은 4일입니다."
+    assert s[1] == "오늘 복습은 4장으로, 정시 0, 허용 지연 2, 이탈 2장입니다."
+    # 가장 크게 벗어난 1장만 수치와 원인 날짜로, 나머지는 장수만 (설계 5-1의 3)
+    assert s[2] == ("가장 크게 벗어난 'it depends on ___' 카드는 1일 간격인데 6일 만이라 마지노선을"
+                    " 4일 넘겼고, 12월 15일부터 12월 18일까지 세션이 없던 것이 원인입니다"
+                    "(다른 이탈 1장).")
+    assert s[3] == "오늘 대상을 모두 하면 남는 마지노선은 없습니다."
+    assert s[4] == ("오늘 목표는 복습 4장, 잡담에서 'I ended up ___ing', 'it depends on ___',"
+                    " 'No way!' 쓰기, 새 카드는 평소 2장, 최대 3장입니다.")
+    text = briefing.today_text(t, CFG)
+    lines = text.splitlines()
+    assert lines[1] == "말로 읽을 요약: " + " ".join(s)
+    assert "2. 오늘 복습 대상 4장" in text  # 자세한 카드별 목록은 그대로
+    assert len(_sentences(lines[1][len("말로 읽을 요약: "):])) <= 5
+
+
+def test_chat_targets_fill_from_upcoming_unused_cards(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    due = make_card(conn, "went for a walk", D(2026, 12, 13))          # 12/14 예정
+    used = make_card(conn, "it depends on ___", D(2026, 12, 14))      # 12/15 예정, 잡담에서 씀
+    far = make_card(conn, "I ended up ___ing", D(2026, 12, 14))       # 12/15 → 12/18
+    near = make_card(conn, "No way!", D(2026, 12, 14))                # 12/15 예정
+    assert review.apply_reviews(conn, doc({"card": used, "date": "2026-12-14", "source": "conversation"},
+                                          R(far, "2026-12-14"), R(far, "2026-12-15")),
+                                D(2026, 12, 15), RC).ok
+    t = briefing.today_data(conn, D(2026, 12, 14), CFG)
+    assert t["selected"] == [due]
+    assert [(x["card"], x["from"]) for x in t["chat_targets"]] == [
+        (due, "today"), (near, "upcoming"), (far, "upcoming")]
+
+
+def test_today_summary_wording_variants(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    t = briefing.today_data(conn, D(2026, 12, 14), CFG)
+    assert t["summary"][0] == "아직 세션 기록이 없습니다."
+    assert t["summary"][-1].endswith("새 카드는 평소 2장, 최대 3장입니다.")
+    for i in range(11):
+        make_card(conn, f"chunk number {i}", D(2026, 12, 1) + timedelta(days=i % 4))
+    t = briefing.today_data(conn, D(2026, 12, 10), CFG)
+    assert "11장" in t["summary"][1] and "8장만" in t["summary"][1]
+    assert t["summary"][-1].endswith("새 카드는 0장(복습이 8장을 넘음)입니다.")
+    cfg = Config()
+    cfg.cards.max_new_per_day = 1
+    conn2 = connect(tmp_path / "b.db")
+    t = briefing.today_data(conn2, D(2026, 12, 14), cfg)
+    assert t["summary"][-1].endswith("새 카드는 최대 1장입니다.")

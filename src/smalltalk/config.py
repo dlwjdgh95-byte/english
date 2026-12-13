@@ -70,6 +70,7 @@ class MetricsConfig:
 class CardsConfig:
     max_selected_per_day: int = 5
     max_new_per_day: int = 3  # 설계 4-4: 하루 5장 → 3장 (복습 8장 한도에 맞춘 지속 가능 속도)
+    usual_new_per_day: int = 2  # 평소 권장 장수. 브리핑 문구용이고 상한은 max_new_per_day
     max_chunks_per_item: int = 2
     chunk_max_words: int = 8
     export_days: int = 14

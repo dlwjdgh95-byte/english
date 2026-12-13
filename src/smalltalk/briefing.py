@@ -84,13 +84,13 @@ def today_data(conn: sqlite3.Connection, today: date, cfg: Config) -> dict[str, 
         d["today"] = d["card"] in selected
     counts = {t: sum(1 for d in due if d["timing"] == t) for t in ("on_time", "tolerated", "deviated")}
 
-    sel_info = [d for d in due if d["today"]]
-    use = sorted(sel_info, key=lambda d: -d["interval_d"])[:3]  # 긴 간격 먼저: 잡담에서 꺼내 볼 가치
+    used = conversation_used(conn)
+    targets = chat_targets(due, items, by_id, used, rc)
     dl = S.next_deadline(items, today, set(selected), rc)
     nd = S.next_due(items, today)
     allowance = S.new_card_allowance(len(due), approved_today(conn, today),
                                      cfg.cards.max_new_per_day, rc)
-    return {
+    data = {
         "today": today.isoformat(),
         "cards_active": sum(1 for _, s in items if not s.graduated),
         "cards_graduated": sum(1 for _, s in items if s.graduated),
@@ -98,8 +98,10 @@ def today_data(conn: sqlite3.Connection, today: date, cfg: Config) -> dict[str, 
         "session_today": today in practiced,
         "due_total": len(due), "due_counts": counts, "due": due,
         "selected": selected, "carried_over": carried,
-        "use_in_chat": [d["text"] for d in use],
+        "chat_targets": targets,
+        "use_in_chat": [d["text"] for d in targets],
         "new_card_allowance": allowance,
+        "usual_new_per_day": cfg.cards.usual_new_per_day,
         "new_card_blocked_by_backlog": len(due) > rc.max_reviews_per_session,
         "next_due": {"date": nd[0].isoformat(), "count": nd[1]} if nd else None,
         "deadline": ({"date": dl.date.isoformat(), "count": dl.count, "cards": dl.card_ids}
@@ -107,6 +109,122 @@ def today_data(conn: sqlite3.Connection, today: date, cfg: Config) -> dict[str, 
         "forecast": [{"date": d.isoformat(), "count": n}
                      for d, n in S.forecast(states.values(), today, rc.forecast_days)],
     }
+    data["summary"] = spoken_summary(data, cfg)
+    return data
+
+
+CHAT_TARGETS = 3
+
+
+def chat_targets(due: list[dict], items: list[tuple[int, S.CardState]], by_id: dict,
+                 used: set[int], rc: ReviewConfig) -> list[dict[str, Any]]:
+    """잡담에서 쓸 덩어리 (설계 5장 3번).
+
+    오늘 고른 카드에서 3장까지: 잡담에서 아직 안 쓴 카드 먼저, 그다음 긴 간격, id 순.
+    오늘 고른 카드가 3장보다 적으면, 다른 진행 중 카드 가운데 잡담에서 아직 안 쓴 것을
+    예정일이 가까운 순으로 채운다.
+    """
+    sel = sorted((d for d in due if d["today"]),
+                 key=lambda d: (d["card"] in used, -d["interval_d"], d["card"]))
+    out = [{"card": d["card"], "text": d["text"], "interval_d": d["interval_d"],
+            "due_on": d["due_on"], "used_in_conversation": d["card"] in used, "from": "today"}
+           for d in sel[:CHAT_TARGETS]]
+    if len(sel) < CHAT_TARGETS:
+        taken = {d["card"] for d in due}
+        rest = sorted(((cid, st) for cid, st in items if not st.graduated and st.due
+                       and cid not in taken and cid not in used),
+                      key=lambda x: (x[1].due, x[0]))
+        for cid, st in rest[:CHAT_TARGETS - len(out)]:
+            out.append({"card": cid, "text": by_id[cid]["text"],
+                        "interval_d": S.interval(rc, st.step), "due_on": _iso(st.due),
+                        "used_in_conversation": False, "from": "upcoming"})
+    return out
+
+
+def _ko_md(d: date | str) -> str:
+    d = date.fromisoformat(d) if isinstance(d, str) else d
+    return f"{d.month}월 {d.day}일"
+
+
+def _ko_days(days: list[str]) -> str:
+    """원인 날짜 목록을 말하기 좋게: 이어진 3일 이상은 '부터 ~까지'."""
+    ds = [date.fromisoformat(x) for x in days]
+    if len(ds) >= 3 and all((b - a).days == 1 for a, b in zip(ds, ds[1:])):
+        return f"{_ko_md(ds[0])}부터 {_ko_md(ds[-1])}까지"
+    return ", ".join(_ko_md(d) for d in ds)
+
+
+def _new_card_phrase(data: dict, cfg: Config) -> str:
+    n, usual = data["new_card_allowance"], data["usual_new_per_day"]
+    if n == 0:
+        if data["new_card_blocked_by_backlog"]:
+            return f"새 카드는 0장(복습이 {cfg.review.max_reviews_per_session}장을 넘음)"
+        return "새 카드는 0장(오늘 상한을 채움)"
+    if n > usual:
+        return f"새 카드는 평소 {usual}장, 최대 {n}장"
+    return f"새 카드는 최대 {n}장"
+
+
+def spoken_summary(data: dict[str, Any], cfg: Config) -> list[str]:
+    """말로 읽을 요약: 5문장 이내 (설계 5-1). 이탈 카드는 가장 크게 벗어난 1장만 수치로."""
+    rc = cfg.review
+    out = []
+    # 1. 연속성
+    if data["last_session"] is None:
+        out.append("아직 세션 기록이 없습니다.")
+    else:
+        when = (f"어제({_ko_md(data['last_session'])})" if data["days_since"] == 1
+                else f"{_ko_md(data['last_session'])}, {data['days_since']}일 전")
+        miss = len(data["missed_days"])
+        out.append(f"마지막 세션은 {when}이고 빠진 날은 "
+                   + (f"{miss}일입니다." if miss else "없습니다."))
+    # 2. 장수
+    c = data["due_counts"]
+    if data["cards_active"] == 0 and data["cards_graduated"] == 0:
+        out.append("승인한 카드가 없어 복습은 없습니다.")
+    elif data["due_total"] == 0:
+        out.append("오늘 복습할 카드는 없습니다.")
+    else:
+        line = (f"오늘 복습은 {data['due_total']}장으로, 정시 {c['on_time']}, 허용 지연"
+                f" {c['tolerated']}, 이탈 {c['deviated']}장")
+        if data["carried_over"]:
+            line += (f"이고, 한 세션 {rc.max_reviews_per_session}장까지라 상대 지연이 큰"
+                     f" {len(data['selected'])}장만 합니다.")
+        else:
+            line += "입니다."
+        out.append(line)
+    # 3. 가장 크게 벗어난 1장
+    dev = [d for d in data["due"] if d["timing"] == "deviated"]
+    if dev:
+        w = max(dev, key=lambda d: (d["beyond_d"], d["late_d"] / d["interval_d"], -d["card"]))
+        line = (f"가장 크게 벗어난 '{w['text']}' 카드는 {w['interval_d']}일 간격인데"
+                f" {w['elapsed_d']}일 만이라 마지노선을 {w['beyond_d']}일 넘겼")
+        if w["missed_days"]:
+            line += f"고, {_ko_days(w['missed_days'])} 세션이 없던 것이 원인입니다"
+        else:
+            line += "습니다"
+        if len(dev) > 1:
+            line += f"(다른 이탈 {len(dev) - 1}장)"
+        out.append(line + ".")
+    # 4. 다음 마지노선
+    dl, nd = data["deadline"], data["next_due"]
+    if dl:
+        out.append(f"다음 마지노선은 {_ko_md(dl['date'])}이고, 넘기면 {dl['count']}장이 이탈합니다.")
+    elif nd:
+        out.append(f"다음 예정은 {_ko_md(nd['date'])}, {nd['count']}장입니다.")
+    elif data["selected"]:
+        out.append("오늘 대상을 모두 하면 남는 마지노선은 없습니다.")
+    # 5. 오늘 목표
+    parts = []
+    if data["selected"]:
+        parts.append(f"복습 {len(data['selected'])}장")
+    if data["use_in_chat"]:
+        parts.append("잡담에서 " + ", ".join(f"'{t}'" for t in data["use_in_chat"]) + " 쓰기")
+    if not parts:
+        parts.append("잡담")
+    parts.append(_new_card_phrase(data, cfg))
+    out.append("오늘 목표는 " + ", ".join(parts) + "입니다.")
+    return out
 
 
 def _late_phrase(d: dict) -> str:
@@ -127,7 +245,10 @@ def _forecast_line(fc: list[dict]) -> str:
 def today_text(data: dict[str, Any], cfg: Config) -> str:
     rc = cfg.review
     today = date.fromisoformat(data["today"])
-    out = [f"오늘의 복습 브리핑 {_ko_day(today)}"]
+    out = [f"오늘의 복습 브리핑 {_ko_day(today)}",
+           "말로 읽을 요약: " + " ".join(data["summary"]),
+           "",
+           "자세히:"]
     # 1. 연속성
     if data["last_session"] is None:
         out.append("1. 연속성: 아직 세션 기록이 없습니다.")
@@ -178,9 +299,11 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
         out.append("3. 다음 마지노선: 없음.")
     # 4. 오늘 목표
     goal = f"4. 오늘 목표: 복습 {len(data['selected'])}장"
-    if data["use_in_chat"]:
-        goal += ", 잡담에서 " + ", ".join(f"'{t}'" for t in data["use_in_chat"]) + " 쓰기"
-    goal += f", 새 카드 {data['new_card_allowance']}장까지"
+    if data["chat_targets"]:
+        goal += ", 잡담에서 " + ", ".join(
+            f"'{t['text']}'" + ("" if t["from"] == "today" else f" (예정 {t['due_on'][5:]})")
+            for t in data["chat_targets"]) + " 쓰기 (잡담에서 아직 안 쓴 카드 먼저)"
+    goal += f", 새 카드 평소 {data['usual_new_per_day']}장, 오늘 {data['new_card_allowance']}장까지"
     if data["new_card_blocked_by_backlog"]:
         goal += f" (복습이 {rc.max_reviews_per_session}장을 넘어 새 카드 없음)"
     out.append(goal + ".")
