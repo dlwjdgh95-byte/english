@@ -13,7 +13,7 @@ from typing import Any
 from . import schedule as S
 from .cards import approved_today
 from .config import Config, ReviewConfig
-from .review import active_cards, state_from_row
+from .review import active_cards, conversation_used, problem_cards, state_from_row
 
 WEEKDAY_KO = "월화수목금토일"
 PLAN_START = "<!-- smalltalk:plan:start -->"
@@ -45,7 +45,7 @@ def _short(s: str, n: int) -> str:
 # ---------- today ----------
 
 def _card_info(r: sqlite3.Row, st: S.CardState, today: date, cfg: ReviewConfig,
-               practiced: set[date]) -> dict[str, Any]:
+               practiced: set[date], problems: dict[int, list[str]]) -> dict[str, Any]:
     info = S.due_info(st, today, cfg)
     missed = []
     if info["timing"] == "deviated":  # 예정일부터 어제까지 세션이 없던 날 = 이탈 원인
@@ -59,7 +59,8 @@ def _card_info(r: sqlite3.Row, st: S.CardState, today: date, cfg: ReviewConfig,
             "due_on": _iso(st.due), "last_reviewed_on": _iso(st.last_reviewed),
             "anchor": _iso(st.anchor), "elapsed_d": info["elapsed_d"], "late_d": info["late_d"],
             "timing": info["timing"], "beyond_d": info["beyond_d"],
-            "deadline": _iso(info["deadline"]), "missed_days": missed}
+            "deadline": _iso(info["deadline"]), "missed_days": missed,
+            "lapses": st.lapses, "problem": problems.get(r["id"], [])}
 
 
 def today_data(conn: sqlite3.Connection, today: date, cfg: Config) -> dict[str, Any]:
@@ -76,7 +77,9 @@ def today_data(conn: sqlite3.Connection, today: date, cfg: Config) -> dict[str, 
     missed = [(last + timedelta(days=i)).isoformat() for i in range(1, since)] if last else []
 
     selected, carried = S.select_today(items, today, rc)
-    due = [_card_info(by_id[c], states[c], today, rc, practiced) for c in selected + carried]
+    problems = problem_cards(conn, rc)
+    due = [_card_info(by_id[c], states[c], today, rc, practiced, problems)
+           for c in selected + carried]
     for d in due:
         d["today"] = d["card"] in selected
     counts = {t: sum(1 for d in due if d["timing"] == t) for t in ("on_time", "tolerated", "deviated")}
@@ -149,7 +152,9 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
                    f" {c['tolerated']}, 이탈 {c['deviated']}.")
         for d in data["due"]:
             mark = "오늘" if d["today"] else "미룸"
-            out.append(f"   [{mark}] #{d['card']} {d['text']} | {d['cue_ko']}")
+            prob = (f"  [문제 카드: {S.problem_text(d['problem'], d['lapses'], rc)}]"
+                    if d["problem"] else "")
+            out.append(f"   [{mark}] #{d['card']} {d['text']} | {d['cue_ko']}{prob}")
             out.append(f"         계획 {d['interval_d']}일 간격, 실제 경과 {d['elapsed_d']}일,"
                        f" {_late_phrase(d)}")
         if data["carried_over"]:
@@ -311,8 +316,9 @@ def week_data(conn: sqlite3.Connection, end: date, cfg: Config) -> dict[str, Any
     new_cards = [r[0] for r in conn.execute(
         "SELECT id FROM card WHERE approved_on BETWEEN ? AND ? AND status != 'discarded' ORDER BY id",
         (start.isoformat(), end.isoformat()))]
-    leeches = [{"card": r["id"], "text": r["text"], "lapses": r["lapses"]}
-               for r in rows if r["lapses"] >= rc.leech_lapses]
+    problems = problem_cards(conn, rc)
+    problem_list = [{"card": r["id"], "text": r["text"], "lapses": r["lapses"],
+                     "reasons": problems[r["id"]]} for r in rows if r["id"] in problems]
     grads = [r for r in rows if r["status"] == "graduated"]
     spot = None
     if grads:  # ISO 주 번호로 고른다 (같은 주에는 같은 카드)
@@ -333,7 +339,7 @@ def week_data(conn: sqlite3.Connection, end: date, cfg: Config) -> dict[str, Any
             for b in S.BUCKET_LABELS if b in buckets],
         "next_week": [{"date": d.isoformat(), "count": k} for d, k in nxt],
         "overloaded_days": [d.isoformat() for d, k in nxt if k > rc.max_reviews_per_session],
-        "new_cards": new_cards, "leeches": leeches, "spot_check": spot,
+        "new_cards": new_cards, "problem_cards": problem_list, "spot_check": spot,
         "suggestions": suggestions,
     }
 
@@ -390,9 +396,11 @@ def week_text(data: dict[str, Any], cfg: Config) -> str:
     out.append(f"   이번 주 새 카드 {len(data['new_cards'])}장"
                + (" (" + ", ".join(f"#{c}" for c in data["new_cards"]) + ")" if data["new_cards"] else "")
                + ".")
-    if data["leeches"]:
-        out.append(f"4. 문제 카드 (누적 실패 {rc.leech_lapses}회 이상): " + ", ".join(
-            f"#{l['card']} {l['text']} ({l['lapses']}회)" for l in data["leeches"])
+    if data["problem_cards"]:
+        out.append(f"4. 문제 카드 (누적 실패 {rc.leech_lapses}회 이상 또는 힌트"
+                   f" {rc.leech_hint_streak}번 연속): " + ", ".join(
+                       f"#{p['card']} {p['text']} ({S.problem_text(p['reasons'], p['lapses'], rc)})"
+                       for p in data["problem_cards"])
                    + ". 단서를 고치거나, 더 짧게 자르거나, 버리세요.")
     else:
         out.append("4. 문제 카드: 없음.")

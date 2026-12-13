@@ -85,6 +85,7 @@ class ReviewConfig:
     max_reviews_per_session: int = 8
     early_credit_ratio: float = 0.5  # 경과일이 간격의 이 비율 미만이면 이른 복습은 기록만
     leech_lapses: int = 3  # 누적 실패가 이 이상이면 문제 카드
+    leech_hint_streak: int = 3  # 최근 복습 결과가 이만큼 연속 힌트면 문제 카드 (0 = 끔)
     shorten_below: float = 0.70
     lengthen_above: float = 0.95
     adjust_min_reviews: int = 10

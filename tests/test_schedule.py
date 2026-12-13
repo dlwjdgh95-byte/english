@@ -300,3 +300,12 @@ def test_interval_suggestions():
 def test_elapsed_bucket():
     assert [S.elapsed_bucket(x) for x in (0, 1, 2, 3, 4, 7, 8, 14, 15, 30, 31)] == [
         "0-1", "0-1", "2-3", "2-3", "4-7", "4-7", "8-14", "8-14", "15-30", "15-30", "31+"]
+
+
+def test_problem_reasons():
+    assert S.problem_reasons(0, ["hint", "hint", "hint"], RC) == ["hint_streak"]
+    assert S.problem_reasons(3, [], RC) == ["lapses"]
+    assert S.problem_reasons(3, ["hint"] * 4, RC) == ["lapses", "hint_streak"]
+    assert S.problem_reasons(2, ["hint", "hint"], RC) == []          # 연속 2번은 아님
+    assert S.problem_reasons(0, ["hint", "pass", "hint", "hint"], RC) == []  # 최근 순: 맨 앞이 최근
+    assert S.problem_reasons(0, ["hint", "hint", "fail"], RC) == []

@@ -147,7 +147,7 @@ def test_week_report(tmp_path):
     kinds = {s["interval_d"]: (s["kind"], s["new_interval_d"]) for s in w["suggestions"]}
     assert kinds[7] == ("shorten", 5) and kinds[1] == ("lengthen", 2)
     assert kinds[14][0] == "insufficient"
-    assert [l["card"] for l in w["leeches"]] == [ids[2]]
+    assert [(l["card"], l["reasons"]) for l in w["problem_cards"]] == [(ids[2], ["lapses"])]
     assert w["spot_check"]["card"] in (ids[0], ids[1])
     assert briefing.week_data(conn, end, CFG)["spot_check"] == w["spot_check"]  # 결정적
     assert w["review_minutes_total"] == 5
@@ -155,7 +155,7 @@ def test_week_report(tmp_path):
     assert buckets["4-7"]["n"] == 10 and buckets["8-14"]["n"] == 1
     text = briefing.week_text(w, CFG)
     assert "7일 → 5일로 줄이기를 제안합니다" in text and "1일 → 2일로 늘리기를" in text
-    assert "세션 2/7일" in text and "문제 카드" in text
+    assert "세션 2/7일" in text and "4. 문제 카드" in text and "누적 실패 3회" in text
 
 
 def test_week_overload_and_new_cards(tmp_path):
@@ -179,3 +179,22 @@ def test_cli_today_plan_week(tmp_path, capsys, monkeypatch):
     assert "went for a walk" in out.read_text(encoding="utf-8")
     assert cli.main(["week", "--date", "2026-12-14"]) == 0
     assert "주간 점검 2026-12-08 ~ 2026-12-14" in capsys.readouterr().out
+
+
+def test_problem_cards_in_week_and_today(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    cid = make_card(conn, "went for a walk", D(2026, 12, 13))
+    ok = make_card(conn, "No way!", D(2026, 12, 13))
+    assert review.apply_reviews(conn, doc(*[R(cid, d, "hint") for d in
+                                            ("2026-12-14", "2026-12-15", "2026-12-16")],
+                                          R(ok, "2026-12-14")), D(2026, 12, 16), CFG.review).ok
+    w = briefing.week_data(conn, D(2026, 12, 20), CFG)
+    assert w["problem_cards"] == [{"card": cid, "text": "went for a walk", "lapses": 0,
+                                   "reasons": ["hint_streak"]}]
+    assert "#1 went for a walk (힌트 3번 연속)" in briefing.week_text(w, CFG)
+    t = briefing.today_data(conn, D(2026, 12, 17), CFG)
+    by = {d["card"]: d for d in t["due"]}
+    assert by[cid]["problem"] == ["hint_streak"]
+    text = briefing.today_text(t, CFG)
+    line = [l for l in text.splitlines() if "#1 went for a walk" in l][0]
+    assert "[문제 카드: 힌트 3번 연속]" in line

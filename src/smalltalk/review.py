@@ -62,6 +62,28 @@ def due_count(conn: sqlite3.Connection, today: date) -> int:
                         " AND due_on IS NOT NULL AND due_on <= ?", (today.isoformat(),)).fetchone()[0]
 
 
+def problem_cards(conn: sqlite3.Connection, cfg: ReviewConfig) -> dict[int, list[str]]:
+    """승인한 카드 중 문제 카드와 그 이유 (누적 실패, 연속 힌트). 이번 승인 이후 기록만 본다."""
+    out: dict[int, list[str]] = {}
+    k = max(cfg.leech_hint_streak, 0)
+    for r in active_cards(conn):
+        recent = [x[0] for x in conn.execute(
+            "SELECT result FROM review_log WHERE card_id = ? AND source = 'review' AND counted = 1"
+            " AND reviewed_on >= ? ORDER BY reviewed_on DESC LIMIT ?",
+            (r["id"], r["approved_on"], k))]
+        reasons = S.problem_reasons(r["lapses"], recent, cfg)
+        if reasons:
+            out[r["id"]] = reasons
+    return out
+
+
+def conversation_used(conn: sqlite3.Connection) -> set[int]:
+    """이번 승인 이후 잡담에서 쓴 기록(conversation)이 있는 카드."""
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT l.card_id FROM review_log l JOIN card k ON k.id = l.card_id"
+        " WHERE l.source = 'conversation' AND l.reviewed_on >= k.approved_on")}
+
+
 # ---------- 다시 계산 ----------
 
 def recompute_card(conn: sqlite3.Connection, card_id: int, cfg: ReviewConfig) -> None:

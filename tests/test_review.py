@@ -304,3 +304,27 @@ def test_conversation_after_graduation_is_log_only(conn):
                                D(2026, 3, 1), RC)
     assert res.ok and "졸업 카드, 기록만" in res.lines[0]
     assert card(conn, cid)["status"] == "graduated"
+
+
+def test_accept_three_hints_in_a_row_marks_problem_card(conn):
+    cid = make_card(conn, "went for a walk", D(2026, 12, 13))
+    other = make_card(conn, "No way!", D(2026, 12, 13))
+    hints = [R(cid, d, "hint") for d in ("2026-12-14", "2026-12-15", "2026-12-16")]
+    assert review.apply_reviews(conn, doc(*hints[:2], R(other, "2026-12-14", "hint")),
+                                D(2026, 12, 16), RC).ok
+    assert review.problem_cards(conn, RC) == {}
+    assert review.apply_reviews(conn, doc(hints[2]), D(2026, 12, 16), RC).ok
+    assert review.problem_cards(conn, RC) == {cid: ["hint_streak"]}
+    # 대화 기록은 힌트 연속을 끊지 않고, 복습 통과는 끊는다
+    assert review.apply_reviews(conn, doc({"card": cid, "date": "2026-12-16", "source": "conversation"}),
+                                D(2026, 12, 16), RC).ok
+    assert cid in review.problem_cards(conn, RC)
+    assert review.apply_reviews(conn, doc(R(cid, "2026-12-17")), D(2026, 12, 17), RC).ok
+    assert review.problem_cards(conn, RC) == {}
+
+
+def test_problem_card_by_lapses(conn):
+    cid = make_card(conn, "went for a walk", D(2026, 12, 13))
+    fails = [R(cid, d, "fail") for d in ("2026-12-14", "2026-12-15", "2026-12-16")]
+    assert review.apply_reviews(conn, doc(*fails, R(cid, "2026-12-17")), D(2026, 12, 17), RC).ok
+    assert review.problem_cards(conn, RC) == {cid: ["lapses"]}  # 통과해도 누적 실패는 남음

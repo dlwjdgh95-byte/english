@@ -199,6 +199,31 @@ def replay(approved_on: date, entries: Sequence[Entry], cfg: ReviewConfig
     return state, outs
 
 
+# ---------- 문제 카드 ----------
+
+PROBLEM_KO = {"lapses": "누적 실패 {n}회", "hint_streak": "힌트 {k}번 연속"}
+
+
+def problem_reasons(lapses: int, recent_review_results: Sequence[str], cfg: ReviewConfig
+                    ) -> list[str]:
+    """문제 카드인 이유 (설계 4-2, 4-4). 비어 있으면 문제 카드가 아니다.
+
+    recent_review_results: 일정에 반영된 review 출처 결과, 최근 것부터.
+    """
+    out = []
+    if lapses >= cfg.leech_lapses:
+        out.append("lapses")
+    k = cfg.leech_hint_streak
+    if k > 0 and len(recent_review_results) >= k and all(
+            r == "hint" for r in recent_review_results[:k]):
+        out.append("hint_streak")
+    return out
+
+
+def problem_text(reasons: Sequence[str], lapses: int, cfg: ReviewConfig) -> str:
+    return ", ".join(PROBLEM_KO[r].format(n=lapses, k=cfg.leech_hint_streak) for r in reasons)
+
+
 # ---------- 오늘 ----------
 
 def is_due(state: CardState, today: date) -> bool:
