@@ -146,3 +146,13 @@ def test_scan_cli_dry_run(tmp_path, files, capsys, monkeypatch):
     assert cli.main(["scan", str(audio.parent), "--dry-run"]) == 0
     assert "chat.m4a" in capsys.readouterr().out
     assert cli.main(["scan", str(tmp_path / "nope")]) == 1
+
+
+def test_default_recordings_dir_korean_first(tmp_path):
+    from smalltalk.pipeline import default_recordings_dir
+
+    docs = tmp_path / "Documents"
+    (docs / "Sound recordings").mkdir(parents=True)
+    assert default_recordings_dir(tmp_path).name == "Sound recordings"
+    (docs / "소리 녹음").mkdir()
+    assert default_recordings_dir(tmp_path).name == "소리 녹음"

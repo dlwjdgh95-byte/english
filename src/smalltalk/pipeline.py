@@ -156,9 +156,16 @@ def analyze(conn: sqlite3.Connection, sid: int, cfg: Config) -> Analysis:
 AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".wma", ".flac", ".aac", ".ogg", ".opus", ".webm"}
 
 
-def default_recordings_dir() -> Path:
-    """Windows 녹음기의 저장 폴더 (변경 불가)."""
-    return Path.home() / "Documents" / "Sound recordings"
+RECORDER_FOLDERS = ("소리 녹음", "Sound recordings")  # 한국어 / 영어 Windows
+
+
+def default_recordings_dir(home: Path | None = None) -> Path:
+    """Windows 녹음기의 저장 폴더 (위치 변경 불가, 이름은 Windows 언어를 따른다)."""
+    docs = (home or Path.home()) / "Documents"
+    for name in RECORDER_FOLDERS:
+        if (docs / name).is_dir():
+            return docs / name
+    return docs / RECORDER_FOLDERS[0]
 
 
 def new_recordings(conn: sqlite3.Connection, folder: Path, min_age_s: float = 10.0,
