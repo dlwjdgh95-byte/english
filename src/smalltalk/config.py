@@ -69,11 +69,31 @@ class MetricsConfig:
 @dataclass
 class CardsConfig:
     max_selected_per_day: int = 5
-    max_new_per_day: int = 5
+    max_new_per_day: int = 3  # 설계 4-4: 하루 5장 → 3장 (복습 8장 한도에 맞춘 지속 가능 속도)
+    usual_new_per_day: int = 2  # 평소 권장 장수. 브리핑 문구용이고 상한은 max_new_per_day
     max_chunks_per_item: int = 2
     chunk_max_words: int = 8
     export_days: int = 14
     export_max: int = 15
+
+
+@dataclass
+class ReviewConfig:
+    """3단계 복습 일정 (docs/daily-schedule-design.md 4장). 수치는 모두 설계 판단."""
+
+    intervals_d: list[int] = field(default_factory=lambda: [1, 3, 7, 14, 30])
+    tolerance_d: list[int] = field(default_factory=lambda: [1, 2, 3, 7, 15])
+    max_reviews_per_session: int = 8
+    early_credit_ratio: float = 0.5  # 경과일이 간격의 이 비율 미만이면 이른 복습은 기록만
+    leech_lapses: int = 3  # 누적 실패가 이 이상이면 문제 카드
+    leech_hint_streak: int = 3  # 최근 복습 결과가 이만큼 연속 힌트면 문제 카드 (0 = 끔)
+    shorten_below: float = 0.70
+    lengthen_above: float = 0.95
+    adjust_min_reviews: int = 10
+    lengthen_min_reviews: int = 20
+    plan_days: int = 7  # 기억용 축약본: 밀린 카드 + 앞으로 이 일수까지 예정 (설계 7-1)
+    plan_max_rows: int = 30
+    forecast_days: int = 14
 
 
 @dataclass
@@ -84,6 +104,7 @@ class Config:
     detect: DetectConfig = field(default_factory=DetectConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     cards: CardsConfig = field(default_factory=CardsConfig)
+    review: ReviewConfig = field(default_factory=ReviewConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -171,7 +171,7 @@ def test_approve_limit_and_export(db):
         assert cards.apply_doc(conn, d, DAY, CC).ok
     drafts = [r["id"] for r in cards.card_rows(conn, "draft")]
     assert len(drafts) == 5
-    cards.approve_cards(conn, drafts[:4], DAY, CC)
+    cards.approve_cards(conn, drafts[:2], DAY, CC)
     extra = cards.apply_doc(conn, {"items": [{"new": {"source": "manual", "original_text": "x y"},
                                                "retry": {"gave_up": True}, "corrected_text": "Let me think.",
                                                "chunks": [{"text": "Let me think.", "kind": "time_buying",
@@ -180,9 +180,12 @@ def test_approve_limit_and_export(db):
                             DAY + timedelta(days=1), CC)
     assert extra.ok
     with pytest.raises(cards.CardError):
-        cards.approve_cards(conn, [drafts[4]] + extra.draft_ids, DAY, CC)  # 4 + 2 > 5
-    ok, notes = cards.approve_cards(conn, [drafts[4], drafts[0]], DAY, CC)
-    assert ok == [drafts[4]] and notes  # 이미 승인된 카드는 건너뜀
+        cards.approve_cards(conn, [drafts[2]] + extra.draft_ids, DAY, CC)  # 2 + 2 > 3
+    ok, notes = cards.approve_cards(conn, [drafts[2], drafts[0]], DAY, CC)
+    assert ok == [drafts[2]] and notes  # 이미 승인된 카드는 건너뜀
+    later = DAY - timedelta(days=1)  # 하루 상한은 날짜별
+    ok, _ = cards.approve_cards(conn, drafts[3:5], later, CC)
+    assert ok == drafts[3:5]
     rows = cards.export_rows(conn, DAY, 14, 15)
     assert len(rows) == 5
     text = cards.export_memory(rows, DAY)
@@ -217,3 +220,52 @@ def test_cli_round_trip(tmp_path, capsys, monkeypatch):
     bad = tmp_path / "bad.json"
     bad.write_text("{not json", encoding="utf-8")
     assert cli.main(["apply", str(bad)]) == 2
+
+
+def _chat_doc(n):
+    """채팅 문장 n 개에서 카드 초안 n 장을 만드는 apply 문서."""
+    items = []
+    for i in range(n):
+        t = f"went for a walk {i}"
+        items.append({"new": {"source": "chat", "original_text": f"I go walk {i}"},
+                      "retry": {"gave_up": True}, "corrected_text": f"I {t}.",
+                      "chunks": [{"text": t, "kind": "other", "example": f"I {t}.",
+                                  "cue_ko": f"산책 이야기 번호 {i} 를 할 때"}]})
+    return {"version": 1, "items": items}
+
+
+def test_accept_backdated_approve_and_apply(tmp_path, capsys, monkeypatch):
+    """설계 7-4: 12/14 에 말로 승인한 카드를 12/15 에 --date 2026-12-14 로 승인 → 다음 복습 12/15."""
+    from smalltalk import cards_cli
+    monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
+    conn = connect(tmp_path / "home" / "smalltalk.db")
+    cfg = Config()
+    today = date(2026, 12, 15)
+
+    def run(*argv):
+        return cards_cli.run(cli.build_parser().parse_args(list(argv)), conn, cfg, today)
+
+    f = tmp_path / "doc.json"
+    f.write_text(json.dumps(_chat_doc(5), ensure_ascii=False), encoding="utf-8")
+    assert run("apply", str(f), "--date", "2026-12-14") == 0
+    out = capsys.readouterr().out
+    assert "card approve 1 2 3 4 5" in out and "2026-12-14 승인 가능 3장" in out
+    rows = conn.execute("SELECT said_on, selected_on FROM stuck_item").fetchall()
+    assert {tuple(r) for r in rows} == {("2026-12-14", "2026-12-14")}
+
+    assert run("card", "approve", "1", "--date", "2026-12-14") == 0
+    out = capsys.readouterr().out
+    assert "첫 복습은 12-15" in out
+    c = conn.execute("SELECT approved_on, step, due_on FROM card WHERE id = 1").fetchone()
+    assert tuple(c) == ("2026-12-14", 1, "2026-12-15")
+    # 하루 상한은 지정한 날짜 기준: 12/14 에 1장 + 3장 > 3
+    assert run("card", "approve", "2", "3", "4", "--date", "2026-12-14") == 2
+    assert "3장까지" in capsys.readouterr().err
+    assert run("card", "approve", "2", "3", "4") == 0  # 오늘(12/15)은 0장이라 가능
+    assert conn.execute("SELECT COUNT(*) FROM card WHERE approved_on = '2026-12-15'").fetchone()[0] == 3
+    # 미래 날짜와 형식 오류는 거부
+    assert run("card", "approve", "5", "--date", "2026-12-16") == 2
+    assert "미래" in capsys.readouterr().err
+    assert run("apply", str(f), "--date", "12/14") == 2
+    assert "날짜 형식" in capsys.readouterr().err
+    assert conn.execute("SELECT status FROM card WHERE id = 5").fetchone()[0] == "draft"

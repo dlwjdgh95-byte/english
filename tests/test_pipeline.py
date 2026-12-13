@@ -26,7 +26,7 @@ def files(tmp_path):
 
 def test_migration_on_empty_db(tmp_path):
     conn = connect(tmp_path / "a.db")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"session", "transcript", "utterance", "stuck_event", "metric_snapshot"} <= tables
     connect(tmp_path / "a.db")  # 두 번 열어도 문제없다

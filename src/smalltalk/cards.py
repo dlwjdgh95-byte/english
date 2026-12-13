@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from .chunks import KINDS, is_slot, normalize_chunk, validate_chunk, validate_cue
-from .config import CardsConfig
+from .config import CardsConfig, ReviewConfig
 from .report import render_utterance
 
 ITEM_KEYS = {"item", "new", "intended_meaning_ko", "retry", "corrected_text", "note", "chunks"}
@@ -364,7 +364,11 @@ def card_rows(conn: sqlite3.Connection, status: str = "draft") -> list[sqlite3.R
 
 
 def approve_cards(conn: sqlite3.Connection, ids: list[int], today: date,
-                  cfg: CardsConfig) -> tuple[list[int], list[str]]:
+                  cfg: CardsConfig, rcfg: ReviewConfig | None = None) -> tuple[list[int], list[str]]:
+    """사람 확인 2. 승인하면 1단계, 다음 복습은 승인 다음 날 (설계 4-1)."""
+    from . import review
+
+    rcfg = rcfg or ReviewConfig()
     notes, ok = [], []
     for cid in ids:
         r = conn.execute("SELECT status FROM card WHERE id = ?", (cid,)).fetchone()
@@ -374,6 +378,12 @@ def approve_cards(conn: sqlite3.Connection, ids: list[int], today: date,
             notes.append(f"카드 #{cid} 은 초안이 아닙니다 ({r['status']}).")
         else:
             ok.append(cid)
+    if ok:
+        due = review.due_count(conn, today)
+        if due > rcfg.max_reviews_per_session:
+            raise CardError(f"오늘 복습할 카드가 {due}장으로 한 세션 분량({rcfg.max_reviews_per_session}장)을"
+                            " 넘어서 새 카드는 승인하지 않습니다. 밀린 복습을 먼저 줄여 주세요"
+                            " (smalltalk today). 초안은 그대로 남아 있습니다.")
     have = approved_today(conn, today)
     if have + len(ok) > cfg.max_new_per_day:
         raise CardError(f"오늘은 새 카드를 {cfg.max_new_per_day}장까지 승인할 수 있습니다"
@@ -382,15 +392,33 @@ def approve_cards(conn: sqlite3.Connection, ids: list[int], today: date,
         for cid in ok:
             conn.execute("UPDATE card SET status = 'new', approved_on = ?, updated_at = datetime('now')"
                          " WHERE id = ?", (today.isoformat(), cid))
+            review.start_schedule(conn, cid, rcfg)
     return ok, notes
 
 
+def remaining_new_cards(conn: sqlite3.Connection, today: date, cfg: CardsConfig,
+                        rcfg: ReviewConfig | None = None) -> int:
+    """오늘 더 승인할 수 있는 새 카드 수 (복습이 한 세션 분량을 넘으면 0)."""
+    from . import review
+    from .schedule import new_card_allowance
+
+    return new_card_allowance(review.due_count(conn, today), approved_today(conn, today),
+                              cfg.max_new_per_day, rcfg or ReviewConfig())
+
+
 def discard_cards(conn: sqlite3.Connection, ids: list[int]) -> int:
+    """카드 버리기. 승인한 카드도 버릴 수 있고, 일정은 지운다 (복습 기록은 이력으로 남음)."""
+    from . import review
+
+    q = ",".join("?" for _ in ids)
     with conn:
-        cur = conn.execute(
-            f"UPDATE card SET status = 'discarded', updated_at = datetime('now') WHERE id IN"
-            f" ({','.join('?' for _ in ids)}) AND status IN ('draft','new')", ids)
-    return cur.rowcount
+        targets = [r["id"] for r in conn.execute(
+            f"SELECT id FROM card WHERE id IN ({q}) AND status != 'discarded'", ids)]
+        for cid in targets:
+            conn.execute("UPDATE card SET status = 'discarded', updated_at = datetime('now')"
+                         " WHERE id = ?", (cid,))
+            review.clear_schedule(conn, cid)
+    return len(targets)
 
 
 def edit_card(conn: sqlite3.Connection, cid: int, cfg: CardsConfig, text: str | None = None,
@@ -425,7 +453,10 @@ def export_memory(rows: list[sqlite3.Row], today: date) -> str:
     return "\n".join(lines)
 
 
-def status_summary(conn: sqlite3.Connection, today: date, cfg: CardsConfig) -> dict[str, Any]:
+def status_summary(conn: sqlite3.Connection, today: date, cfg: CardsConfig,
+                   rcfg: ReviewConfig | None = None) -> dict[str, Any]:
+    from . import review
+
     unpicked = conn.execute(
         "SELECT s.id, s.started_at, COUNT(e.id) AS n FROM session s"
         " JOIN stuck_event e ON e.session_id = s.id"
@@ -438,7 +469,8 @@ def status_summary(conn: sqlite3.Connection, today: date, cfg: CardsConfig) -> d
         "open_items": [r["id"] for r in item_rows(conn)],
         "draft_cards": [r["id"] for r in card_rows(conn, "draft")],
         "remaining_select": cfg.max_selected_per_day - selected_today(conn, today),
-        "remaining_new_cards": cfg.max_new_per_day - approved_today(conn, today),
+        "remaining_new_cards": remaining_new_cards(conn, today, cfg, rcfg),
+        "due_reviews": review.due_count(conn, today),
     }
 
 
