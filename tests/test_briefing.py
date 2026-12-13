@@ -77,36 +77,89 @@ def test_today_selection_cap_and_new_card_throttle(tmp_path):
     assert text.count("[미룸]") == 3
 
 
-def test_plan_export_under_4kb_with_many_cards(tmp_path):
-    conn = connect(tmp_path / "a.db")
+ROW_PREFIX = tuple(f"#{i}" for i in range(1, 10))
+
+
+def plan_rows(plan):
+    return [l for l in plan.splitlines() if l.startswith(ROW_PREFIX)]
+
+
+def many_cards(conn, n=80):
     long_cue = "아주 긴 한국어 상황 설명이 붙은 단서로 계획 블록 크기를 시험하는 문장입니다 " * 3
-    for i in range(80):
+    for i in range(n):
         make_card(conn, f"a fairly long chunk of words number {i}", D(2026, 12, 1) + timedelta(days=i % 10),
                   cue=long_cue + str(i))
-    plan = briefing.plan_export(conn, D(2026, 12, 12), CFG)
+    return long_cue
+
+
+def test_plan_export_compact_under_4kb_states_complete_through_date(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    many_cards(conn)
+    today = D(2026, 12, 12)
+    plan = briefing.plan_export(conn, today, CFG)
     assert len(plan.encode("utf-8")) <= briefing.PLAN_MAX_BYTES
     assert plan.startswith(briefing.PLAN_START) and plan.endswith(briefing.PLAN_END)
-    assert "장 생략" in plan and "14일 예정 수" in plan and "규칙: 간격 1·3·7·14·30일" in plan
-    rows = [l for l in plan.splitlines() if l[:2] in ("#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9")]
+    assert "기억용 축약본" in plan and "14일 예정 수" in plan and "규칙: 간격 1·3·7·14·30일" in plan
+    rows = plan_rows(plan)
     assert 0 < len(rows) <= RC.plan_max_rows
-    deadlines = [l.rsplit("| ", 1)[1] for l in rows]
-    assert deadlines == sorted(deadlines)  # 급한 순 (같은 해 안)
+    dues = [l.split(" | ")[5] for l in rows]
+    assert dues == sorted(dues)  # 예정일 순
+    line = [l for l in plan.splitlines() if l.startswith("이 목록은 ")][0]
+    # 크기 한도로 잘렸으면: 적힌 날짜까지 예정인 카드는 빠짐없이 들어 있다
+    through = line.split("이 목록은 ", 1)[1].split(" 예정분까지", 1)[0]
+    shown = {int(l.split(" | ")[0][1:]) for l in rows}
+    want = {r[0] for r in conn.execute("SELECT id FROM card WHERE due_on <= ?", (f"2026-{through}",))}
+    assert want <= shown
+    dropped = 80 - len(rows)
+    assert f"그 뒤 예정 {dropped}장은 생략" in line
+    horizon_n = conn.execute("SELECT COUNT(*) FROM card WHERE due_on <= '2026-12-19'").fetchone()[0]
+    assert f"크기 한도로 뺀 카드 {horizon_n - len(rows)}장" in line and horizon_n > len(rows)
     # 행 수 상한만으로 자르는 경우
     small = Config()
     small.review.plan_max_rows = 2
-    plan2 = briefing.plan_export(conn, D(2026, 12, 12), small)
-    assert len([l for l in plan2.splitlines() if l[:2] in ("#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9")]) == 2
+    assert len(plan_rows(briefing.plan_export(conn, today, small))) == 2
 
 
-def test_plan_export_rows(tmp_path):
+def test_plan_export_full_lists_every_active_card_untruncated(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    long_cue = many_cards(conn)
+    grad = make_card(conn, "graduated chunk", D(2026, 1, 1))
+    conn.execute("UPDATE card SET status = 'graduated', step = 6, due_on = NULL WHERE id = ?", (grad,))
+    conn.commit()
+    plan = briefing.plan_export(conn, D(2026, 12, 12), CFG, full=True)
+    assert len(plan.encode("utf-8")) > briefing.PLAN_MAX_BYTES  # 크기 한도 없음
+    assert "전체 목록" in plan and "english/review-plan.md" in plan and "생략" not in plan
+    rows = plan_rows(plan)
+    assert len(rows) == 80
+    keys = [(l.split(" | ")[5], int(l.split(" | ")[0][1:])) for l in rows]
+    assert keys == sorted(keys)  # 예정일, 번호 순
+    assert f"| {long_cue}0 |" in plan  # 단서를 자르지 않음
+    assert "graduated chunk" not in plan and "졸업 1장" in plan
+
+
+def test_plan_export_rules_digest_and_markers(tmp_path):
     conn = connect(tmp_path / "a.db")
     walk = make_card(conn, "went for a walk", D(2026, 12, 13), cue="어제 공원에서 산책했다고 말할 때")
     far = make_card(conn, "No way!", D(2026, 12, 13))
-    review.apply_reviews(conn, doc(R(walk, "2026-12-14"), R(far, "2026-12-14"), R(far, "2026-12-17")),
+    used = make_card(conn, "it depends on ___", D(2026, 12, 13))
+    review.apply_reviews(conn, doc(R(walk, "2026-12-14"), R(far, "2026-12-14"), R(far, "2026-12-17"),
+                                   R(used, "2026-12-14"),
+                                   {"card": used, "date": "2026-12-15", "source": "conversation"}),
                          D(2026, 12, 17), RC)
-    plan = briefing.plan_export(conn, D(2026, 12, 17), CFG)
-    assert "#1 | went for a walk | 어제 공원에서 산책했다고 말할 때 | 3일 | 12-14 | 12-17 | 12-19" in plan
-    assert "#2 |" not in plan  # 7일 간격, 12/24 예정은 3일 밖
+    for full in (False, True):
+        plan = briefing.plan_export(conn, D(2026, 12, 17), CFG, full=full)
+        for want in ("한국 시간(KST)", "언제나 한 칸", "잡담에서 쓴 기록이 있어야", "도구 계산이 손 계산보다 우선",
+                     "날짜 | #카드번호 | 통과·힌트·실패 | 복습·대화", "잡담 아직 = 잡담에서 아직 안 씀",
+                     "문제 카드", "14일 예정 수"):
+            assert want in plan, (full, want)
+        assert ("#1 | went for a walk | 어제 공원에서 산책했다고 말할 때 | 3일 | 12-14 | 12-17 | 12-19"
+                " | 잡담 아직") in plan
+        assert "#3 | it depends on ___ |" in plan and "| 3일 | 12-14 | 12-17 | 12-19 | -" in plan
+    compact = briefing.plan_export(conn, D(2026, 12, 10), CFG)  # 7일 뒤 12/17 까지
+    assert "#2 |" not in compact  # 12/24 예정은 밖
+    assert "이 목록은 12-17 예정분까지입니다. 그 뒤 예정 1장은 생략" in compact
+    assert "크기 한도로 뺀 카드 0장" in compact
+    assert "#2 | No way!" in briefing.plan_export(conn, D(2026, 12, 10), CFG, full=True)
 
 
 def _log(conn, cid, day, result, step, timing, elapsed, source="review", counted=1):
@@ -177,6 +230,8 @@ def test_cli_today_plan_week(tmp_path, capsys, monkeypatch):
     out = tmp_path / "plan.md"
     assert cli.main(["plan", "export", "--date", "2026-12-14", "--out", str(out)]) == 0
     assert "went for a walk" in out.read_text(encoding="utf-8")
+    assert cli.main(["plan", "export", "--full", "--date", "2026-12-14"]) == 0
+    assert "전체 목록" in capsys.readouterr().out
     assert cli.main(["week", "--date", "2026-12-14"]) == 0
     assert "주간 점검 2026-12-08 ~ 2026-12-14" in capsys.readouterr().out
 

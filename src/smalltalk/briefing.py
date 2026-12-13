@@ -313,71 +313,106 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
 
 # ---------- plan export ----------
 
+PLAN_FILE = "english/review-plan.md"
+RESULT_FORMAT = "날짜 | #카드번호 | 통과·힌트·실패 | 복습·대화"
+
+
 def rules_digest(rc: ReviewConfig) -> list[str]:
     ivl = "·".join(map(str, rc.intervals_d))
     tol = "·".join(f"+{t}" for t in rc.tolerance_d)
     n = len(rc.intervals_d)
     back = rc.intervals_d[max(0, n - 2)]
+    last = rc.intervals_d[-1]
     return [
+        "날짜는 모두 한국 시간(KST) 달력 날짜입니다.",
         f"규칙: 간격 {ivl}일, 허용 지연 {tol}일. 예정일 = 마지막 복습일 + 간격. 마지노선 = 예정일 + 허용 지연.",
-        f"- 통과: 언제나 한 칸 위 (늦게 통과해도 한 칸). {rc.intervals_d[-1]}일 단계 통과 = 졸업,"
-        f" 단 승인 뒤 그날까지 잡담에서 쓴 기록이 있어야 함. 없으면 {rc.intervals_d[-1]}일 단계 그대로.",
-        "- 힌트: 같은 간격 다시. 실패: 1일 간격으로, 누적 실패 +1."
-        f" 새 예정일 = 오늘 + 새 간격.",
+        f"- 통과: 언제나 한 칸 위 (늦게 통과해도 한 칸). {last}일 단계 통과 = 졸업, 단 승인 뒤 그날까지"
+        f" 잡담에서 쓴 기록이 있어야 함. 없으면 {last}일 단계 그대로 (예정 = 복습일 + {last}).",
+        "- 힌트: 같은 간격 다시. 실패: 1일 간격으로, 누적 실패 +1. 새 예정일 = 복습일 + 새 간격.",
         f"- 이른 복습: 경과일 < 간격×{rc.early_credit_ratio:g} 이면 기록만 (실패는 반영)."
-        " 잡담에서 스스로 쓴 덩어리 = 통과.",
+        " 잡담에서 스스로 쓴 덩어리 = 통과 (같은 규칙), 졸업 조건을 채움.",
+        f"- 문제 카드: 누적 실패 {rc.leech_lapses}회 또는 복습 힌트 {rc.leech_hint_streak}번 연속.",
         f"- 한 세션 {rc.max_reviews_per_session}장, 상대 지연(지연일÷간격) 큰 순."
         f" 대상이 {rc.max_reviews_per_session}장을 넘는 날은 새 카드 0장."
         f" 졸업 점검 실패 = {back}일 간격으로.",
+        "- 다음 블록 전까지는 이 규칙으로 손 계산하되, 도구 계산이 손 계산보다 우선입니다"
+        " (새로 내보낸 블록이 덮어씀).",
+        f"결과 기록 형식 (세션 끝에 한 줄씩): {RESULT_FORMAT}"
+        "  예: 2026-12-14 | #3 | 통과 | 복습. 새 카드는 승인한 날짜와 함께 적습니다.",
+        "표시: 잡담 아직 = 잡담에서 아직 안 씀 (잡담 목표로 먼저 고름), 문제 = 문제 카드.",
     ]
 
 
-def plan_export(conn: sqlite3.Connection, today: date, cfg: Config) -> str:
+def plan_export(conn: sqlite3.Connection, today: date, cfg: Config, full: bool = False) -> str:
+    """계획 블록 (설계 7-1, 7-2).
+
+    full: 진행 중인 카드 전체, 예정일·번호 순, 크기 한도 없음 (프로젝트 파일 english/review-plan.md 용).
+    기본: 기억용 축약본. 밀린 카드와 plan_days 일 뒤까지 예정, 예정일·번호 순, 4KB 이내.
+    잘리면 "몇 월 며칠 예정분까지 빠짐없음"과 크기 한도로 뺀 장수를 적는다.
+    """
     rc = cfg.review
     rows = active_cards(conn)
     items = [(r["id"], state_from_row(r)) for r in rows]
     by_id = {r["id"]: r for r in rows}
+    used = conversation_used(conn)
+    problems = problem_cards(conn, rc)
+    active = sorted(((cid, st) for cid, st in items if not st.graduated and st.due is not None),
+                    key=lambda x: (x[1].due, x[0]))
     horizon = today + timedelta(days=rc.plan_days)
-    due_soon = [(cid, st) for cid, st in items
-                if not st.graduated and st.due is not None and st.due <= horizon]
+    cands = active if full else [(c, st) for c, st in active if st.due <= horizon]
 
-    def urgency(x):
-        cid, st = x
-        ivl = S.interval(rc, st.step)
-        return (S.deadline(st, rc), -(today - st.due).days / ivl, cid)
-
-    due_soon.sort(key=urgency)
+    kind = "전체 목록, 프로젝트 파일 " + PLAN_FILE + " 용" if full else "기억용 축약본"
+    cmd = "smalltalk plan export" + (" --full" if full else "")
     head = [PLAN_START,
-            f"## 복습 계획 (smalltalk plan export, {today.isoformat()} 기준)",
+            f"## 복습 계획 ({cmd}, {today.isoformat()} 기준, {kind})",
             "이 구간은 도구 출력으로 통째로 바꿉니다. 손으로 고치지 않습니다.",
             *rules_digest(rc)]
-    n_overdue = sum(1 for _, st in due_soon if st.due <= today)
-    if due_soon:
-        head.append(f"카드 {len(due_soon)}장 (밀린·오늘 {n_overdue}장, {_md(horizon)}까지 예정 포함),"
-                    " 급한 순. 번호 | 덩어리 | 단서 | 간격 | 마지막 복습 | 예정 | 마지노선")
-    else:
-        head.append(f"{_md(horizon)}까지 예정된 카드가 없습니다.")
+    cols = "번호 | 덩어리 | 단서 | 간격 | 마지막 복습 | 예정 | 마지노선 | 표시"
+    n_overdue = sum(1 for _, st in active if st.due < today)
     fc = S.forecast([st for _, st in items], today, rc.forecast_days)
     tail = [f"{rc.forecast_days}일 예정 수 (첫날은 밀린 카드 포함): "
             + " ".join(f"{_md(d)}:{n}" for d, n in fc)]
     grads = sum(1 for _, st in items if st.graduated)
     if grads:
-        tail.append(f"졸업 {grads}장 (주간 점검에서 1장씩 확인).")
+        tail.append(f"졸업 {grads}장 (정기 복습 없음, 주간 점검에서 1장씩 확인).")
     tail.append(PLAN_END)
 
     def row(cid: int, st: S.CardState) -> str:
         r = by_id[cid]
         last = _md(st.last_reviewed) if st.last_reviewed else f"승인 {_md(st.approved_on)}"
-        return (f"#{cid} | {_short(r['text'], 40)} | {_short(r['cue_ko'], 40)} |"
-                f" {S.interval(rc, st.step)}일 | {last} | {_md(st.due)} | {_md(S.deadline(st, rc))}")
+        text, cue = (" ".join(r["text"].split()), " ".join(r["cue_ko"].split())) if full else (
+            _short(r["text"], 40), _short(r["cue_ko"], 40))
+        marks = ([] if cid in used else ["잡담 아직"]) + (["문제"] if cid in problems else [])
+        return (f"#{cid} | {text} | {cue} | {S.interval(rc, st.step)}일 | {last} | {_md(st.due)}"
+                f" | {_md(S.deadline(st, rc))} | {', '.join(marks) or '-'}")
+
+    if full:
+        if active:
+            head.append(f"진행 중인 카드 전체 {len(active)}장 (오늘 기준 밀린 카드 {n_overdue}장),"
+                        f" 예정일 순. {cols}")
+        else:
+            head.append("진행 중인 카드가 없습니다.")
+        return "\n".join(head + [row(c, s) for c, s in active] + tail)
 
     def build(k: int) -> str:
-        lines = head + [row(c, s) for c, s in due_soon[:k]]
-        if k < len(due_soon):
-            lines.append(f"(덜 급한 {len(due_soon) - k}장 생략, 전체는 smalltalk today)")
+        lines = list(head)
+        shown = cands[:k]
+        if k < len(cands):
+            through = cands[k][1].due - timedelta(days=1)
+        else:
+            through = horizon
+        rest = len(active) - k
+        if active:
+            lines.append(f"밀린 카드와 {_md(horizon)}까지 예정 {len(cands)}장 중 {k}장, 예정일 순. {cols}")
+        else:
+            lines.append(f"{_md(horizon)}까지 예정된 카드가 없습니다.")
+        lines += [row(c, s) for c, s in shown]
+        if active:
+            lines.append(f"이 목록은 {_md(through)} 예정분까지입니다. 그 뒤 예정 {rest}장은 생략"
+                         f" (크기 한도로 뺀 카드 {len(cands) - k}장). 전체: {PLAN_FILE}")
         return "\n".join(lines + tail)
 
-    k = min(len(due_soon), rc.plan_max_rows)
+    k = min(len(cands), rc.plan_max_rows)
     text = build(k)
     while k > 0 and len(text.encode("utf-8")) > PLAN_MAX_BYTES:
         k -= 1

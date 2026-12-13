@@ -91,7 +91,7 @@ class ReviewConfig:
     lengthen_above: float = 0.95
     adjust_min_reviews: int = 10
     lengthen_min_reviews: int = 20
-    plan_days: int = 3
+    plan_days: int = 7  # 기억용 축약본: 밀린 카드 + 앞으로 이 일수까지 예정 (설계 7-1)
     plan_max_rows: int = 30
     forecast_days: int = 14
 

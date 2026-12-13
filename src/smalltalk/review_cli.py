@@ -34,8 +34,10 @@ def add_parsers(sub) -> None:
     td.add_argument("--json", action="store_true")
 
     pl = sub.add_parser("plan", help="복습 계획").add_subparsers(dest="plan_cmd", required=True)
-    pe = pl.add_parser("export", help="프로젝트 기억용 계획 블록")
+    pe = pl.add_parser("export", help="계획 블록 (기본: 기억용 축약본, --full: 프로젝트 파일용 전체)")
     pe.add_argument("--date", help="기준 날짜 YYYY-MM-DD (기본: 오늘)")
+    pe.add_argument("--full", action="store_true",
+                    help="진행 중인 카드 전체, 크기 한도 없음 (english/review-plan.md 용)")
     pe.add_argument("--out", type=Path)
 
     wk = sub.add_parser("week", help="주간 점검 (기준 날짜까지 7일)")
@@ -81,7 +83,8 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                 for line in res.lines:
                     print(f"  {line}")
                 if not args.dry_run:
-                    print("계획 블록 새로 내보내기: smalltalk plan export")
+                    print("계획 새로 내보내기: smalltalk plan export --full (english/review-plan.md),"
+                          " smalltalk plan export (기억 블록)")
                 return 0
             if args.review_cmd == "recompute":
                 print(f"다시 계산했습니다: 카드 {review.recompute_all(conn, rc)}장")
@@ -109,7 +112,7 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             return 0
 
         if args.cmd == "plan":
-            out = briefing.plan_export(conn, _day(args.date, today), cfg)
+            out = briefing.plan_export(conn, _day(args.date, today), cfg, full=args.full)
             if args.out:
                 args.out.write_text(out + "\n", encoding="utf-8")
                 print(f"저장했습니다: {args.out} ({len(out.encode('utf-8'))}바이트)")
