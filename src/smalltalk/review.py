@@ -96,6 +96,23 @@ def recompute_card(conn: sqlite3.Connection, card_id: int, cfg: ReviewConfig) ->
          state.status, card_id))
 
 
+def recompute_all(conn: sqlite3.Connection, cfg: ReviewConfig) -> int:
+    """설정을 바꾼 뒤: 승인한 모든 카드의 일정을 다시 계산한다. 하나라도 규칙에 어긋나면 저장 안 함."""
+    ids = [r[0] for r in conn.execute("SELECT id FROM card WHERE status IN"
+                                      " ('new','learning','graduated') ORDER BY id")]
+    conn.execute("SAVEPOINT recompute")
+    try:
+        for cid in ids:
+            recompute_card(conn, cid, cfg)
+    except CardError:
+        conn.execute("ROLLBACK TO recompute")
+        conn.execute("RELEASE recompute")
+        raise
+    conn.execute("RELEASE recompute")
+    conn.commit()
+    return len(ids)
+
+
 def start_schedule(conn: sqlite3.Connection, card_id: int, cfg: ReviewConfig) -> None:
     """승인 직후: 1단계, 다음 복습은 승인 다음 날 (승인일 이후 기록이 있으면 그것까지 반영)."""
     recompute_card(conn, card_id, cfg)

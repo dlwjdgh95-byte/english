@@ -24,6 +24,7 @@ def add_parsers(sub) -> None:
     src.add_argument("file", nargs="?", help="JSON 파일 경로, - 는 표준 입력")
     src.add_argument("--clipboard", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    rv.add_parser("recompute", help="[review] 설정을 바꾼 뒤 모든 카드 일정 다시 계산")
     lg = rv.add_parser("log", help="복습 이력")
     lg.add_argument("--card", type=int)
     lg.add_argument("--json", action="store_true")
@@ -81,6 +82,9 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                     print(f"  {line}")
                 if not args.dry_run:
                     print("계획 블록 새로 내보내기: smalltalk plan export")
+                return 0
+            if args.review_cmd == "recompute":
+                print(f"다시 계산했습니다: 카드 {review.recompute_all(conn, rc)}장")
                 return 0
             rows = review.log_rows(conn, args.card)
             if args.json:

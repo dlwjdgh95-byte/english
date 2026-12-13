@@ -250,3 +250,13 @@ def test_cli_review_and_status(tmp_path, capsys, monkeypatch):
     bad.write_text(json.dumps(doc(R(cid, "2999-01-01"))), encoding="utf-8")
     assert cli.main(["review", "apply", str(bad)]) == 2
     assert "미래" in capsys.readouterr().out
+
+
+def test_recompute_all_after_config_change(conn):
+    cid = make_card(conn, "went for a walk", D(2026, 12, 13))
+    review.apply_reviews(conn, doc(R(cid, "2026-12-14")), D(2026, 12, 14), RC)
+    other = Config().review
+    other.intervals_d = [1, 2, 5, 10, 20]
+    assert review.recompute_all(conn, other) == 1
+    assert card(conn, cid)["due_on"] == "2026-12-16"
+    assert review.log_rows(conn, cid)[0]["scheduled_interval_d"] == 1
