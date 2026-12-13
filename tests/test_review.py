@@ -219,7 +219,7 @@ def test_migration_backfills_approved_cards(tmp_path):
     raw.commit()
     raw.close()
     conn = connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
     a, b = card(conn, 1), card(conn, 2)
     assert (a["step"], a["due_on"], a["lapses"]) == (1, "2026-12-11", 0)
     assert (b["step"], b["due_on"]) == (None, None)

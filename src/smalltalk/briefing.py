@@ -11,7 +11,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from . import schedule as S
-from .cards import approved_today
+from .cards import KIND_KO, approved_today
 from .config import Config, ReviewConfig
 from .review import active_cards, conversation_used, problem_cards, state_from_row
 
@@ -19,6 +19,8 @@ WEEKDAY_KO = "월화수목금토일"
 PLAN_START = "<!-- smalltalk:plan:start -->"
 PLAN_END = "<!-- smalltalk:plan:end -->"
 PLAN_MAX_BYTES = 4000
+OWN_KO = KIND_KO["own"]  # 내가 한 말을 다듬은 카드 (설계 11장)
+KIND_LABEL = KIND_KO
 
 
 def _md(d: date | None) -> str:
@@ -60,7 +62,8 @@ def _card_info(r: sqlite3.Row, st: S.CardState, today: date, cfg: ReviewConfig,
             "anchor": _iso(st.anchor), "elapsed_d": info["elapsed_d"], "late_d": info["late_d"],
             "timing": info["timing"], "beyond_d": info["beyond_d"],
             "deadline": _iso(info["deadline"]), "missed_days": missed,
-            "lapses": st.lapses, "problem": problems.get(r["id"], [])}
+            "lapses": st.lapses, "problem": problems.get(r["id"], []),
+            "own": r["item_kind"] == "own", "example": r["example"]}
 
 
 def today_data(conn: sqlite3.Connection, today: date, cfg: Config) -> dict[str, Any]:
@@ -275,9 +278,12 @@ def today_text(data: dict[str, Any], cfg: Config) -> str:
             mark = "오늘" if d["today"] else "미룸"
             prob = (f"  [문제 카드: {S.problem_text(d['problem'], d['lapses'], rc)}]"
                     if d["problem"] else "")
-            out.append(f"   [{mark}] #{d['card']} {d['text']} | {d['cue_ko']}{prob}")
+            own = f"  [{OWN_KO}]" if d["own"] else ""
+            out.append(f"   [{mark}] #{d['card']} {d['text']} | {d['cue_ko']}{own}{prob}")
             out.append(f"         계획 {d['interval_d']}일 간격, 실제 경과 {d['elapsed_d']}일,"
                        f" {_late_phrase(d)}")
+            if d["own"]:
+                out.append(f"         {OWN_KO}: {d['example']} (덩어리 채점 뒤 한 번 소리 내어 말하기)")
         if data["carried_over"]:
             out.append(f"   한 세션은 {rc.max_reviews_per_session}장까지라 상대 지연 큰 순으로"
                        f" {len(data['selected'])}장만 합니다. {len(data['carried_over'])}장은"
@@ -339,7 +345,9 @@ def rules_digest(rc: ReviewConfig) -> list[str]:
         " (새로 내보낸 블록이 덮어씀).",
         f"결과 기록 형식 (세션 끝에 한 줄씩): {RESULT_FORMAT}"
         "  예: 2026-12-14 | #3 | 통과 | 복습. 새 카드는 승인한 날짜와 함께 적습니다.",
-        "표시: 잡담 아직 = 잡담에서 아직 안 씀 (잡담 목표로 먼저 고름), 문제 = 문제 카드.",
+        "표시: 잡담 아직 = 잡담에서 아직 안 씀 (잡담 목표로 먼저 고름), 문제 = 문제 카드,"
+        f" {OWN_KO} = 내가 한 말을 다듬은 카드: 덩어리를 채점한 뒤 {OWN_KO} 전체를 한 번 소리 내어 말함"
+        " (문장은 전체 목록 마지막 열).",
     ]
 
 
@@ -382,14 +390,19 @@ def plan_export(conn: sqlite3.Connection, today: date, cfg: Config, full: bool =
         last = _md(st.last_reviewed) if st.last_reviewed else f"승인 {_md(st.approved_on)}"
         text, cue = (" ".join(r["text"].split()), " ".join(r["cue_ko"].split())) if full else (
             _short(r["text"], 40), _short(r["cue_ko"], 40))
-        marks = ([] if cid in used else ["잡담 아직"]) + (["문제"] if cid in problems else [])
-        return (f"#{cid} | {text} | {cue} | {S.interval(rc, st.step)}일 | {last} | {_md(st.due)}"
+        own = r["item_kind"] == "own"
+        marks = (([] if cid in used else ["잡담 아직"]) + (["문제"] if cid in problems else [])
+                 + ([OWN_KO] if own else []))
+        line = (f"#{cid} | {text} | {cue} | {S.interval(rc, st.step)}일 | {last} | {_md(st.due)}"
                 f" | {_md(S.deadline(st, rc))} | {', '.join(marks) or '-'}")
+        if full and own:  # 내 문장 카드만 마지막 열에 다듬은 문장(예문)
+            line += f" | {' '.join(r['example'].split())}"
+        return line
 
     if full:
         if active:
             head.append(f"진행 중인 카드 전체 {len(active)}장 (오늘 기준 밀린 카드 {n_overdue}장),"
-                        f" 예정일 순. {cols}")
+                        f" 예정일 순. {cols} ({OWN_KO} 카드만 | {OWN_KO})")
         else:
             head.append("진행 중인 카드가 없습니다.")
         return "\n".join(head + [row(c, s) for c, s in active] + tail)
@@ -462,6 +475,15 @@ def week_data(conn: sqlite3.Connection, end: date, cfg: Config) -> dict[str, Any
         b[0] += 1
         b[1] += r["result"] == "pass"
     all_sched = [r for r in all_logs if r["source"] == "review" and r["timing"] is not None]
+    # 카드 종류별 통과율: 전체 기간, 반영된 복습(review)만 (설계 11장)
+    kind_pass = {k: [0, 0] for k in ("stuck", "own")}
+    for r in conn.execute(
+            "SELECT COALESCE(i.kind, 'stuck') AS item_kind, l.result FROM review_log l"
+            " JOIN card k ON k.id = l.card_id JOIN chunk c ON c.id = k.chunk_id"
+            " LEFT JOIN stuck_item i ON i.id = c.source_item_id"
+            " WHERE l.source = 'review' AND l.counted = 1"):
+        kind_pass[r["item_kind"]][0] += 1
+        kind_pass[r["item_kind"]][1] += r["result"] == "pass"
     suggestions = []
     for step in range(1, n + 1):
         g = [r for r in all_sched if r["step_before"] == step and r["timing"] != "deviated"]
@@ -497,6 +519,10 @@ def week_data(conn: sqlite3.Connection, end: date, cfg: Config) -> dict[str, Any
             {"bucket": b, "n": buckets[b][0], "pass": buckets[b][1],
              "rate": round(buckets[b][1] / buckets[b][0], 3) if buckets[b][0] else None}
             for b in S.BUCKET_LABELS if b in buckets],
+        "pass_by_item_kind_all_time": [
+            {"kind": k, "label": KIND_LABEL[k], "n": n_, "pass": p,
+             "rate": round(p / n_, 3) if n_ else None}
+            for k, (n_, p) in kind_pass.items()],
         "next_week": [{"date": d.isoformat(), "count": k} for d, k in nxt],
         "overloaded_days": [d.isoformat() for d, k in nxt if k > rc.max_reviews_per_session],
         "new_cards": new_cards, "problem_cards": problem_list, "spot_check": spot,
@@ -545,6 +571,8 @@ def week_text(data: dict[str, Any], cfg: Config) -> str:
     if data["pass_by_elapsed_all_time"]:
         out.append("   내 망각 자료 (전체 기간, 실제 경과일별 통과율): " + ", ".join(
             f"{b['bucket']}일 {_rate(b)}" for b in data["pass_by_elapsed_all_time"]))
+    out.append("   카드 종류별 통과율 (전체 기간, 복습만): " + ", ".join(
+        f"{k['label']} {_rate(k)}" for k in data["pass_by_item_kind_all_time"]))
     nw = " ".join(f"{d['date'][5:]}:{d['count']}" for d in data["next_week"])
     out.append(f"3. 부하: 다음 7일 예정 {nw}")
     if data["overloaded_days"]:
