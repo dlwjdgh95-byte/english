@@ -1,4 +1,5 @@
-"""명령줄 진입점: smalltalk ingest | analyze | report | sessions | config"""
+"""명령줄 진입점: smalltalk ingest | analyze | report | sessions | config,
+2단계(cards_cli), 3단계(review_cli) 명령."""
 
 from __future__ import annotations
 
@@ -62,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .cards_cli import add_parsers
     add_parsers(sub)
+    from .review_cli import add_parsers as add_review_parsers
+    add_review_parsers(sub)
     return p
 
 
@@ -157,6 +160,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("status", "stuck", "apply", "card", "chunks"):
         from .cards_cli import run
         return run(args, conn, cfg)
+
+    from .review_cli import COMMANDS as REVIEW_COMMANDS
+    if args.cmd in REVIEW_COMMANDS:
+        from .review_cli import run as run_review
+        return run_review(args, conn, cfg)
 
     if args.cmd == "sessions":
         print(report.sessions_table(conn))

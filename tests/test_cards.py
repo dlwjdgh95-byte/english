@@ -171,7 +171,7 @@ def test_approve_limit_and_export(db):
         assert cards.apply_doc(conn, d, DAY, CC).ok
     drafts = [r["id"] for r in cards.card_rows(conn, "draft")]
     assert len(drafts) == 5
-    cards.approve_cards(conn, drafts[:4], DAY, CC)
+    cards.approve_cards(conn, drafts[:2], DAY, CC)
     extra = cards.apply_doc(conn, {"items": [{"new": {"source": "manual", "original_text": "x y"},
                                                "retry": {"gave_up": True}, "corrected_text": "Let me think.",
                                                "chunks": [{"text": "Let me think.", "kind": "time_buying",
@@ -180,9 +180,12 @@ def test_approve_limit_and_export(db):
                             DAY + timedelta(days=1), CC)
     assert extra.ok
     with pytest.raises(cards.CardError):
-        cards.approve_cards(conn, [drafts[4]] + extra.draft_ids, DAY, CC)  # 4 + 2 > 5
-    ok, notes = cards.approve_cards(conn, [drafts[4], drafts[0]], DAY, CC)
-    assert ok == [drafts[4]] and notes  # 이미 승인된 카드는 건너뜀
+        cards.approve_cards(conn, [drafts[2]] + extra.draft_ids, DAY, CC)  # 2 + 2 > 3
+    ok, notes = cards.approve_cards(conn, [drafts[2], drafts[0]], DAY, CC)
+    assert ok == [drafts[2]] and notes  # 이미 승인된 카드는 건너뜀
+    later = DAY - timedelta(days=1)  # 하루 상한은 날짜별
+    ok, _ = cards.approve_cards(conn, drafts[3:5], later, CC)
+    assert ok == drafts[3:5]
     rows = cards.export_rows(conn, DAY, 14, 15)
     assert len(rows) == 5
     text = cards.export_memory(rows, DAY)

@@ -1,0 +1,181 @@
+"""today, plan export, week."""
+
+import json
+from datetime import date, timedelta
+
+from smalltalk import briefing, cli, review
+from smalltalk.config import Config
+from smalltalk.db import connect
+from test_review import R, doc, make_card
+
+CFG = Config()
+RC = CFG.review
+D = date
+
+
+def test_empty_db_today_plan_week(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
+    conn = connect(tmp_path / "a.db")
+    t = briefing.today_data(conn, D(2026, 12, 14), CFG)
+    assert t["due_total"] == 0 and t["deadline"] is None and t["new_card_allowance"] == 3
+    text = briefing.today_text(t, CFG)
+    assert "아직 세션 기록이 없습니다" in text and "승인한 카드가 없습니다" in text
+    plan = briefing.plan_export(conn, D(2026, 12, 14), CFG)
+    assert plan.startswith(briefing.PLAN_START) and plan.endswith(briefing.PLAN_END)
+    assert "예정된 카드가 없습니다" in plan
+    w = briefing.week_data(conn, D(2026, 12, 14), CFG)
+    assert w["session_days"] == 0 and len(w["missed_days"]) == 7 and w["on_time_rate"] is None
+    assert "졸업 카드 없음" in briefing.week_text(w, CFG)
+    for cmd in (["today"], ["today", "--json"], ["plan", "export"], ["week"], ["week", "--json"],
+                ["review", "log"]):
+        assert cli.main(cmd) == 0
+    capsys.readouterr()
+    assert cli.main(["today", "--date", "12/14"]) == 2
+
+
+def test_today_briefing_deviation_cause_and_deadline(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    walk = make_card(conn, "went for a walk", D(2026, 12, 13))
+    dep = make_card(conn, "it depends on ___", D(2026, 12, 13))
+    later = make_card(conn, "No way!", D(2026, 12, 15))
+    assert review.apply_reviews(conn, doc(R(walk, "2026-12-14"), R(dep, "2026-12-14", "fail"),
+                                          R(dep, "2026-12-15")), D(2026, 12, 15), RC).ok
+    # walk: 3일, 예정 12/17. dep: 12/15 통과 → 3일, 예정 12/18. later: 1일, 예정 12/16
+    t = briefing.today_data(conn, D(2026, 12, 19), CFG)
+    assert t["last_session"] == "2026-12-15" and t["days_since"] == 4
+    assert t["missed_days"] == ["2026-12-16", "2026-12-17", "2026-12-18"]
+    by = {d["card"]: d for d in t["due"]}
+    assert by[later]["timing"] == "deviated" and by[later]["beyond_d"] == 2
+    assert by[later]["missed_days"] == ["2026-12-16", "2026-12-17", "2026-12-18"]
+    assert by[walk]["timing"] == "tolerated" and by[walk]["late_d"] == 2
+    assert by[dep]["timing"] == "tolerated" and by[dep]["elapsed_d"] == 4
+    assert t["due_counts"] == {"on_time": 0, "tolerated": 2, "deviated": 1}
+    assert t["selected"][0] == later  # 상대 지연 3/1 이 가장 큼
+    assert t["use_in_chat"][0] in ("went for a walk", "it depends on ___")
+    assert t["deadline"] is None  # 오늘 모두 복습하면 남는 카드 없음
+    text = briefing.today_text(t, CFG)
+    assert "이탈 1" in text and "원인: 12-16, 12-17, 12-18 세션 없음" in text
+    assert "계획 1일 간격, 실제 경과 4일" in text
+    # 오늘 복습 전 기준: 내일(12/16) 시점에서 마지노선
+    t2 = briefing.today_data(conn, D(2026, 12, 15), CFG)
+    assert t2["deadline"] == {"date": "2026-12-17", "count": 1, "cards": [later]}
+    assert "마지노선은 12-17입니다. 이날을 넘기면 1장이 이탈합니다" in briefing.today_text(t2, CFG)
+
+
+def test_today_selection_cap_and_new_card_throttle(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    for i in range(11):
+        make_card(conn, f"chunk number {i}", D(2026, 12, 1) + timedelta(days=i % 4))
+    t = briefing.today_data(conn, D(2026, 12, 10), CFG)
+    assert t["due_total"] == 11 and len(t["selected"]) == 8 and len(t["carried_over"]) == 3
+    assert t["new_card_allowance"] == 0 and t["new_card_blocked_by_backlog"]
+    lates = {d["card"]: d["late_d"] for d in t["due"]}
+    assert min(lates[c] for c in t["selected"]) >= max(lates[c] for c in t["carried_over"])
+    assert len(t["use_in_chat"]) == 3
+    text = briefing.today_text(t, CFG)
+    assert "3장은 다음 세션으로 미룹니다" in text and "새 카드 0장까지" in text
+    assert text.count("[미룸]") == 3
+
+
+def test_plan_export_under_4kb_with_many_cards(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    long_cue = "아주 긴 한국어 상황 설명이 붙은 단서로 계획 블록 크기를 시험하는 문장입니다 " * 3
+    for i in range(80):
+        make_card(conn, f"a fairly long chunk of words number {i}", D(2026, 12, 1) + timedelta(days=i % 10),
+                  cue=long_cue + str(i))
+    plan = briefing.plan_export(conn, D(2026, 12, 12), CFG)
+    assert len(plan.encode("utf-8")) <= briefing.PLAN_MAX_BYTES
+    assert plan.startswith(briefing.PLAN_START) and plan.endswith(briefing.PLAN_END)
+    assert "장 생략" in plan and "14일 예정 수" in plan and "규칙: 간격 1·3·7·14·30일" in plan
+    rows = [l for l in plan.splitlines() if l[:2] in ("#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9")]
+    assert 0 < len(rows) <= RC.plan_max_rows
+    deadlines = [l.rsplit("| ", 1)[1] for l in rows]
+    assert deadlines == sorted(deadlines)  # 급한 순 (같은 해 안)
+    # 행 수 상한만으로 자르는 경우
+    small = Config()
+    small.review.plan_max_rows = 2
+    plan2 = briefing.plan_export(conn, D(2026, 12, 12), small)
+    assert len([l for l in plan2.splitlines() if l[:2] in ("#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9")]) == 2
+
+
+def test_plan_export_rows(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    walk = make_card(conn, "went for a walk", D(2026, 12, 13), cue="어제 공원에서 산책했다고 말할 때")
+    far = make_card(conn, "No way!", D(2026, 12, 13))
+    review.apply_reviews(conn, doc(R(walk, "2026-12-14"), R(far, "2026-12-14"), R(far, "2026-12-17")),
+                         D(2026, 12, 17), RC)
+    plan = briefing.plan_export(conn, D(2026, 12, 17), CFG)
+    assert "#1 | went for a walk | 어제 공원에서 산책했다고 말할 때 | 3일 | 12-14 | 12-17 | 12-19" in plan
+    assert "#2 |" not in plan  # 7일 간격, 12/24 예정은 3일 밖
+
+
+def _log(conn, cid, day, result, step, timing, elapsed, source="review", counted=1):
+    conn.execute("INSERT INTO review_log (card_id, reviewed_on, result, source, step_before,"
+                 " step_after, scheduled_interval_d, tolerance_d, elapsed_d, timing, counted)"
+                 " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                 (cid, day, result, source, step, step, RC.intervals_d[step - 1],
+                  RC.tolerance_d[step - 1], elapsed, timing, counted))
+
+
+def test_week_report(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    ids = [make_card(conn, f"chunk number {i}", D(2026, 10, 1)) for i in range(4)]
+    end = D(2026, 12, 20)  # 일요일
+    # 7일 단계 정시 10건 중 6건 통과 → 줄이기 제안. 1일 단계 20건 모두 통과 → 늘리기 제안.
+    day = D(2026, 10, 2)
+    for i in range(10):
+        _log(conn, ids[0], (day + timedelta(days=i)).isoformat(), "pass" if i < 6 else "fail", 3,
+             "on_time", 7)
+    for i in range(20):
+        _log(conn, ids[1], (day + timedelta(days=i)).isoformat(), "pass", 1, "tolerated", 2)
+    _log(conn, ids[2], "2026-12-15", "pass", 2, "deviated", 9)
+    _log(conn, ids[2], "2026-12-17", "fail", 2, "on_time", 3)
+    _log(conn, ids[3], "2026-12-17", "pass", 2, "early", 1, counted=0)
+    conn.execute("INSERT INTO practice_day (day, kind, review_minutes) VALUES"
+                 " ('2026-12-15','full',3), ('2026-12-17','review_only',2)")
+    conn.execute("UPDATE card SET lapses = 3 WHERE id = ?", (ids[2],))
+    conn.execute("UPDATE card SET status = 'graduated', step = 6, due_on = NULL WHERE id IN (?, ?)",
+                 (ids[0], ids[1]))
+    conn.commit()
+    w = briefing.week_data(conn, end, CFG)
+    assert w["session_days"] == 2 and "2026-12-16" in w["missed_days"]
+    assert w["reviews_counted"] == 2 and w["on_time_rate"] == 0.5
+    assert w["deviated_cards"] == [ids[2]]
+    step2 = w["pass_by_step"][1]
+    assert step2["on_schedule"] == {"n": 1, "pass": 0, "rate": 0.0}
+    assert step2["deviated"] == {"n": 1, "pass": 1, "rate": 1.0}
+    kinds = {s["interval_d"]: (s["kind"], s["new_interval_d"]) for s in w["suggestions"]}
+    assert kinds[7] == ("shorten", 5) and kinds[1] == ("lengthen", 2)
+    assert kinds[14][0] == "insufficient"
+    assert [l["card"] for l in w["leeches"]] == [ids[2]]
+    assert w["spot_check"]["card"] in (ids[0], ids[1])
+    assert briefing.week_data(conn, end, CFG)["spot_check"] == w["spot_check"]  # 결정적
+    assert w["review_minutes_total"] == 5
+    buckets = {b["bucket"]: b for b in w["pass_by_elapsed_all_time"]}
+    assert buckets["4-7"]["n"] == 10 and buckets["8-14"]["n"] == 1
+    text = briefing.week_text(w, CFG)
+    assert "7일 → 5일로 줄이기를 제안합니다" in text and "1일 → 2일로 늘리기를" in text
+    assert "세션 2/7일" in text and "문제 카드" in text
+
+
+def test_week_overload_and_new_cards(tmp_path):
+    conn = connect(tmp_path / "a.db")
+    for i in range(9):
+        make_card(conn, f"chunk number {i}", D(2026, 12, 20))
+    w = briefing.week_data(conn, D(2026, 12, 20), CFG)
+    assert w["overloaded_days"] == ["2026-12-21"] and len(w["new_cards"]) == 9
+    assert "새 카드 상한을 낮추기를 권합니다" in briefing.week_text(w, CFG)
+
+
+def test_cli_today_plan_week(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("SMALLTALK_HOME", str(tmp_path / "home"))
+    conn = connect(tmp_path / "home" / "smalltalk.db")
+    make_card(conn, "went for a walk", D(2026, 12, 13))
+    conn.close()
+    assert cli.main(["today", "--date", "2026-12-14", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["due_counts"]["on_time"] == 1
+    out = tmp_path / "plan.md"
+    assert cli.main(["plan", "export", "--date", "2026-12-14", "--out", str(out)]) == 0
+    assert "went for a walk" in out.read_text(encoding="utf-8")
+    assert cli.main(["week", "--date", "2026-12-14"]) == 0
+    assert "주간 점검 2026-12-08 ~ 2026-12-14" in capsys.readouterr().out

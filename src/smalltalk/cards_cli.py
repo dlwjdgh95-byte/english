@@ -47,7 +47,8 @@ def add_parsers(sub) -> None:
 
     cd = sub.add_parser("card", help="카드").add_subparsers(dest="card_cmd", required=True)
     cl = cd.add_parser("list")
-    cl.add_argument("--status", choices=["draft", "new", "all"], default="draft")
+    cl.add_argument("--status", choices=["draft", "new", "learning", "graduated", "all"],
+                    default="draft")
     cl.add_argument("--json", action="store_true")
     ca = cd.add_parser("approve")
     ca.add_argument("card", type=int, nargs="+")
@@ -92,6 +93,9 @@ def _print_cards(rows, today_left: int) -> None:
         print(f"  단서: {r['cue_ko']}")
         print(f"  덩어리: {r['text']}")
         print(f"  예문: {r['example']}")
+        if r["step"] is not None:
+            nxt = f"다음 복습 {r['due_on']}" if r["due_on"] else "졸업"
+            print(f"  일정: {r['step']}단계, {nxt}, 누적 실패 {r['lapses']}회")
 
 
 def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) -> int:
@@ -99,7 +103,7 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
     cc = cfg.cards
     try:
         if args.cmd == "status":
-            s = cards.status_summary(conn, today, cc)
+            s = cards.status_summary(conn, today, cc, cfg.review)
             print(f"오늘 {s['today']}")
             un = s["unpicked_sessions"]
             print("고르지 않은 세션: " + (", ".join(
@@ -107,6 +111,10 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                 or "없음"))
             print("진행 중인 막힌 문장: " + (", ".join(f"#{i}" for i in s["open_items"]) or "없음"))
             print("카드 초안: " + (", ".join(f"#{i}" for i in s["draft_cards"]) or "없음"))
+            print(f"오늘 복습: {s['due_reviews']}장"
+                  + (f" (한 세션 {cfg.review.max_reviews_per_session}장 초과, 새 카드 0장)"
+                     if s['due_reviews'] > cfg.review.max_reviews_per_session else "")
+                  + "  → smalltalk today")
             print(f"오늘 남은 수: 문장 {s['remaining_select']}/{cc.max_selected_per_day},"
                   f" 새 카드 {s['remaining_new_cards']}/{cc.max_new_per_day}")
             return 0
@@ -194,7 +202,7 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             for line in res.lines:
                 print(f"  {line}")
             if res.draft_ids and not args.dry_run:
-                left = cc.max_new_per_day - cards.approved_today(conn, today)
+                left = cards.remaining_new_cards(conn, today, cc, cfg.review)
                 print(f"승인: smalltalk card approve {' '.join(map(str, res.draft_ids))}"
                       f"   (오늘 승인 가능 {left}장)")
             return 0
@@ -205,16 +213,17 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
                 if args.json:
                     print(json.dumps([dict(r) for r in rows], ensure_ascii=False, indent=2))
                 else:
-                    _print_cards(rows, cc.max_new_per_day - cards.approved_today(conn, today))
+                    _print_cards(rows, cards.remaining_new_cards(conn, today, cc, cfg.review))
                 return 0
             if args.card_cmd == "approve":
-                ok, notes = cards.approve_cards(conn, args.card, today, cc)
+                ok, notes = cards.approve_cards(conn, args.card, today, cc, cfg.review)
                 for n in notes:
                     print(n)
                 if ok:
                     print("승인했습니다: " + ", ".join(f"카드 #{i}" for i in ok)
                           + f"  (오늘 {cards.approved_today(conn, today)}/{cc.max_new_per_day})")
-                    print("기억에 옮길 목록: smalltalk chunks export")
+                    print("첫 복습은 내일입니다. 기억에 옮길 목록: smalltalk chunks export,"
+                          " smalltalk plan export")
                 return 0
             if args.card_cmd == "discard":
                 print(f"버렸습니다: {cards.discard_cards(conn, args.card)}장")
@@ -222,7 +231,7 @@ def run(args: argparse.Namespace, conn, cfg: Config, today: date | None = None) 
             if args.card_cmd == "edit":
                 cards.edit_card(conn, args.card, cc, args.chunk, args.example, args.kind)
                 _print_cards([r for r in cards.card_rows(conn, "all") if r["id"] == args.card],
-                             cc.max_new_per_day - cards.approved_today(conn, today))
+                             cards.remaining_new_cards(conn, today, cc, cfg.review))
                 return 0
 
         if args.cmd == "chunks":
